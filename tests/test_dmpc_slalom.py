@@ -1,0 +1,111 @@
+"""Tests for the slalom-formulation DistributedMPC."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from dmpc_uav.controllers.comm_graph import CommunicationGraph
+from dmpc_uav.controllers.mpc_dmpc import DistributedMPC, LocalMPC
+from dmpc_uav.dynamics.double_integrator import DoubleIntegrator3D
+from dmpc_uav.simulation.formation import formation_offsets, relative_offsets
+from dmpc_uav.simulation.runner import SimulationRunner
+from dmpc_uav.tube import LinePath, VirtualTube
+
+
+def _build_dmpc(n_agents: int = 3, N: int = 10) -> DistributedMPC:
+    dyn = DoubleIntegrator3D()
+    graph = CommunicationGraph(n_agents, comm_radius=10.0)
+    d_rel = relative_offsets("triangle", n_agents, spacing=0.5)
+    return DistributedMPC(
+        dynamics=dyn,
+        dt=0.1,
+        N=N,
+        n_agents=n_agents,
+        d_rel_nom=d_rel,
+        R=np.array([0.1, 0.1, 0.1]),
+        w_path=1.0,
+        w_form=5.0,
+        w_vel=0.5,
+        w_path_term=5.0,
+        w_form_term=25.0,
+        u_min=np.array([-4.0, -4.0, -4.0]),
+        u_max=np.array([4.0, 4.0, 4.0]),
+        d_safe=0.3,
+        slack_penalty_tube=1.0e3,
+        slack_penalty_collision=1.0e4,
+        comm_graph=graph,
+    )
+
+
+class TestDistributedMPCBuild:
+    def test_builds_without_error(self) -> None:
+        dmpc = _build_dmpc()
+        assert dmpc.n_agents == 3
+        assert len(dmpc.local_mpcs) == 3
+
+    def test_local_mpcs_have_correct_n_other(self) -> None:
+        dmpc = _build_dmpc()
+        for lmpc in dmpc.local_mpcs:
+            assert lmpc.n_other == 2
+
+
+class TestDistributedSolveStep:
+    def test_one_step_constant_tube(self) -> None:
+        n, N = 3, 10
+        dmpc = _build_dmpc(n, N)
+        offs = formation_offsets("triangle", n, spacing=0.5)
+        x0 = np.zeros(6 * n, dtype=np.float64)
+        for i in range(n):
+            x0[i * 6: i * 6 + 3] = offs[i]
+        p_tube = np.zeros((3 * n, N + 1))
+        r_tube = np.ones(N + 1) * 1.5
+        u, info = dmpc.solve_step(0.0, x0, p_tube, r_tube)
+        assert u.shape == (3 * n,)
+        assert np.all(np.isfinite(u))
+        assert info["fallback_count"] == 0
+
+
+class TestDMPCClosedLoop:
+    def _runner(
+        self,
+        dmpc: DistributedMPC,
+        offsets: np.ndarray,
+        tube: VirtualTube,
+        T_final: float = 2.0,
+        dt: float = 0.1,
+    ) -> SimulationRunner:
+        dyn = DoubleIntegrator3D()
+        n = offsets.shape[0]
+        initial = np.zeros((n, 6))
+        initial[:, 0:3] = tube.path.position(0.0) + offsets
+        return SimulationRunner(
+            controller=dmpc,
+            dynamics=dyn,
+            tube=tube,
+            offsets=offsets,
+            initial_states=initial,
+            T_final=T_final,
+            dt=dt,
+            r_tube=1.5,
+            d_safe=dmpc.d_safe,
+        )
+
+    def test_holds_formation_in_wide_tube(self) -> None:
+        n = 3
+        offs_abs = formation_offsets("triangle", n, spacing=0.5)
+        dmpc = _build_dmpc(n_agents=n, N=10)
+        path = LinePath([0.0, 0.0, 1.0], [4.0, 0.0, 1.0])
+        tube = VirtualTube(path=path, radius=1.5, v_nominal=1.0)
+        log = self._runner(dmpc, offs_abs, tube).run()
+        # Steady state formation deviation should converge near zero.
+        assert log.formation_deviation[-5:].max() < 0.15
+
+    def test_no_fallbacks_in_wide_tube(self) -> None:
+        n = 3
+        offs_abs = formation_offsets("triangle", n, spacing=0.5)
+        dmpc = _build_dmpc(n_agents=n, N=10)
+        path = LinePath([0.0, 0.0, 1.0], [4.0, 0.0, 1.0])
+        tube = VirtualTube(path=path, radius=1.5, v_nominal=1.0)
+        self._runner(dmpc, offs_abs, tube).run()
+        assert dmpc.fallback_total == 0

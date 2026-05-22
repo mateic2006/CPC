@@ -17,12 +17,18 @@ from dmpc_uav.tube.path import (
     ReferencePath,
     WaypointPath,
 )
+from dmpc_uav.tube.radius_profile import (
+    Strangulation,
+    multi_gaussian_strangulation,
+)
 from dmpc_uav.tube.virtual_tube import VirtualTube
 
 __all__ = [
     "CircularPath",
     "LinePath",
     "ReferencePath",
+    "Strangulation",
     "VirtualTube",
     "WaypointPath",
+    "multi_gaussian_strangulation",
 ]

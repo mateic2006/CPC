@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(make install *)",
+      "Bash(uv sync *)",
+      "Bash(uv run *)",
+      "Bash(make --version)",
+      "Bash(winget --version)",
+      "PowerShell(Get-Command *)",
+      "Bash(export PATH=\"/c/ProgramData/chocolatey/bin:$PATH\")",
+      "Bash(make test *)",
+      "Bash(make lint *)",
+      "Bash(echo \"EXIT: $?\")",
+      "Bash(ffmpeg -version)"
+    ]
+  }
+}

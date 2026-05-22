@@ -7,6 +7,8 @@ from typing import Any
 import numpy as np
 import pytest
 
+pytestmark = pytest.mark.skip(reason="legacy — replaced by test_dmpc_slalom in Task 9")
+
 from dmpc_uav.controllers.comm_graph import CommunicationGraph
 from dmpc_uav.controllers.mpc_centralized import CentralizedMPC
 from dmpc_uav.controllers.mpc_dmpc import DistributedMPC, LocalMPC

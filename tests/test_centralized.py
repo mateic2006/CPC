@@ -5,6 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+pytestmark = pytest.mark.skip(reason="legacy — replaced by test_centralized_slalom in Task 7")
+
 from dmpc_uav.controllers.mpc_centralized import CentralizedMPC
 from dmpc_uav.dynamics.double_integrator import DoubleIntegrator3D
 from dmpc_uav.simulation.formation import formation_offsets

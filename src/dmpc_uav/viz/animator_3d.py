@@ -2,8 +2,11 @@
 
 The tube is rendered as a concatenated cylindrical surface using
 ``plot_surface`` with a parallel-transport-style frame attached to the path
-(local tangent + a default "up" axis). The remaining elements (agents,
-trails, predictions, communication graph) mirror the 2D animator.
+(local tangent + a default "up" axis). A dynamic circle is drawn each frame
+at the tube center position (interpolated from the log centerline) with the
+time-varying radius ``log.tube_radius_trajectory[frame_idx]``, making
+strangulations visually apparent as the circle shrinks. The remaining elements
+(agents, trails, predictions, communication graph) mirror the 2D animator.
 """
 
 from __future__ import annotations
@@ -53,6 +56,20 @@ def _tube_surface(
             y[j, k] = p[1]
             z[j, k] = p[2]
     return x, y, z
+
+
+def _circle_xyz(
+    center: NDArray[np.float64],
+    tangent: NDArray[np.float64],
+    r: float,
+    n_pts: int = 40,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """Return x, y, z arrays for a circle of radius ``r`` centred at
+    ``center`` in the plane perpendicular to ``tangent``."""
+    e1, e2 = _frame_along(tangent)
+    theta = np.linspace(0.0, 2.0 * np.pi, n_pts)
+    pts = center[:, None] + r * (np.outer(e1, np.cos(theta)) + np.outer(e2, np.sin(theta)))
+    return pts[0], pts[1], pts[2]
 
 
 class Animator3D:
@@ -121,6 +138,15 @@ class Animator3D:
             self._agent_trails.append(trail)
             self._agent_predictions.append(pred)
         self._comm_lines: list[Any] = []
+
+        # Dynamic circle that shows the time-varying tube radius at the current
+        # tube center position.  Initialise with the first-frame values.
+        r0 = float(self.log.tube_radius_trajectory[0])
+        c0 = self.tube.center(0.0)
+        tang0 = self.tube.path.tangent(0.0)
+        cx, cy, cz = _circle_xyz(c0, tang0, r0)
+        (self._radius_circle,) = ax.plot(cx, cy, cz, "C0-", lw=1.5, alpha=0.7, zorder=6)
+
         self._hud_text = ax.text2D(
             0.02, 0.98, "", transform=ax.transAxes,
             ha="left", va="top", fontsize=9, family="monospace",
@@ -130,6 +156,18 @@ class Animator3D:
 
     def _update(self, frame: int) -> list[Any]:
         idx = int(self.frame_indices[frame])
+        t = float(self.log.t[idx])
+
+        # Update the dynamic radius circle using the per-frame tube radius.
+        r_now = float(self.log.tube_radius_trajectory[idx])
+        c_now = self.tube.center(t)
+        tang_now = self.tube.path.tangent(
+            float(np.linalg.norm(c_now - self.tube.path.position(0.0)))
+        )
+        cx, cy, cz = _circle_xyz(c_now, tang_now, r_now)
+        self._radius_circle.set_data(cx, cy)
+        self._radius_circle.set_3d_properties(cz)
+
         for i in range(self.n_agents):
             xi = self.log.states[idx, i, 0]
             yi = self.log.states[idx, i, 1]
@@ -163,14 +201,16 @@ class Animator3D:
                         )
                         self._comm_lines.append(ln)
 
-        t = float(self.log.t[idx])
         solve_ms = (
             float(self.log.solve_times_ms[idx])
             if idx < self.log.solve_times_ms.size
             else 0.0
         )
-        self._hud_text.set_text(f"t = {t:5.2f} s\nsolve = {solve_ms:5.1f} ms")
+        self._hud_text.set_text(
+            f"t = {t:5.2f} s\nsolve = {solve_ms:5.1f} ms\nr = {r_now:.3f} m"
+        )
         return [
+            self._radius_circle,
             *self._agent_dots,
             *self._agent_trails,
             *self._agent_predictions,

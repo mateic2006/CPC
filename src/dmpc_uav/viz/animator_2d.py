@@ -3,8 +3,9 @@
 Renders, for each frame:
 
 * Path centerline (xy projection) as a faint dashed black line.
-* Tube envelope as a translucent corridor of width ``2 * r_tube``, built once
-  by offsetting the centerline by ``+/- r_tube`` along the local normal.
+* Tube envelope as a translucent corridor of width ``2 * r_tube``, built
+  each frame using the time-varying radius from
+  ``log.tube_radius_trajectory`` so strangulations are visually apparent.
 * Each agent as a coloured circle plus a thinner trail.
 * MPC predictions for every agent as a dashed line emanating from the agent.
 * Communication-graph edges as light-grey lines between connected agents.
@@ -34,11 +35,12 @@ if TYPE_CHECKING:
 
 
 def _tube_envelope_xy(
-    tube: VirtualTube, n_samples: int = 200
+    tube: VirtualTube, r: float, n_samples: int = 200
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Sample the path centerline in xy and build a +/- radius envelope.
 
-    Returns ``(centerline_xy, envelope_polygon_xy)``.
+    ``r`` is the (time-varying) radius used uniformly along the path for this
+    frame. Returns ``(centerline_xy, envelope_polygon_xy)``.
     """
     length = tube.path.total_length()
     s = np.linspace(0.0, length, n_samples)
@@ -47,9 +49,8 @@ def _tube_envelope_xy(
     norms = np.linalg.norm(tangents, axis=1, keepdims=True)
     tangents = tangents / np.maximum(norms, 1e-12)
     normals = np.column_stack((-tangents[:, 1], tangents[:, 0]))
-    radii = np.array([tube.radius(float(si) / max(tube.v_nominal, 1e-12)) for si in s])
-    left = centerline + normals * radii[:, None]
-    right = centerline - normals * radii[:, None]
+    left = centerline + normals * r
+    right = centerline - normals * r
     polygon = np.vstack([left, right[::-1]])
     return centerline, polygon
 
@@ -82,12 +83,19 @@ class Animator2D:
 
     def _setup_static(self) -> None:
         ax = self._ax
-        centerline, envelope = _tube_envelope_xy(self.tube)
-        ax.add_patch(Polygon(envelope, alpha=0.12, color="C0", zorder=0))
+        # Use the initial (maximum) radius to set axis limits.
+        r0 = float(self.log.tube_radius_trajectory[0])
+        centerline, envelope = _tube_envelope_xy(self.tube, r0)
+        self._centerline_xy = centerline
+        # Draw a placeholder polygon that _update() will replace each frame.
+        self._tube_polygon = Polygon(envelope, alpha=0.12, color="C0", zorder=0)
+        ax.add_patch(self._tube_polygon)
         ax.plot(centerline[:, 0], centerline[:, 1], "k--", lw=0.8, alpha=0.6, zorder=1)
+        # Use the maximum radius envelope for axis limits so the view is stable.
+        r_max = float(self.log.tube_radius_trajectory.max())
+        _, env_max = _tube_envelope_xy(self.tube, r_max)
         all_xy = self.log.states[:, :, 0:2].reshape(-1, 2)
-        env_xy = envelope
-        all_pts = np.vstack([all_xy, env_xy])
+        all_pts = np.vstack([all_xy, env_max])
         margin = 0.5
         ax.set_xlim(all_pts[:, 0].min() - margin, all_pts[:, 0].max() + margin)
         ax.set_ylim(all_pts[:, 1].min() - margin, all_pts[:, 1].max() + margin)
@@ -133,6 +141,12 @@ class Animator2D:
     def _update(self, frame: int) -> list[Any]:
         idx = int(self.frame_indices[frame])
         t = float(self.log.t[idx])
+
+        # Update tube envelope using the time-varying radius from the log.
+        r_now = float(self.log.tube_radius_trajectory[idx])
+        _, envelope = _tube_envelope_xy(self.tube, r_now)
+        self._tube_polygon.set_xy(envelope)
+
         for i in range(self.n_agents):
             x_i = self.log.states[idx, i, 0]
             y_i = self.log.states[idx, i, 1]
@@ -161,8 +175,11 @@ class Animator2D:
             if idx < self.log.solve_times_ms.size
             else 0.0
         )
-        self._hud_text.set_text(f"t = {t:5.2f} s\nsolve = {solve_ms:5.1f} ms")
+        self._hud_text.set_text(
+            f"t = {t:5.2f} s\nsolve = {solve_ms:5.1f} ms\nr = {r_now:.3f} m"
+        )
         return [
+            self._tube_polygon,
             *self._agent_dots,
             *self._agent_trails,
             *self._agent_predictions,

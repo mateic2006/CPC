@@ -39,16 +39,15 @@ def _saved(fig: Figure, out: str | Path) -> Path:
 
 
 def plot_tracking_error(log: SimulationLog, out: str | Path) -> Path:
-    """Per-agent position tracking error vs time."""
+    """Per-agent position tracking error (distance to tube centerline + offset) vs time."""
     with plt.rc_context(_RC):
         fig, ax = plt.subplots(figsize=(9, 4.5))
-        n = log.states.shape[1]
-        err = np.linalg.norm(log.states[:, :, 0:3] - log.references[:, :, 0:3], axis=2)
+        n = log.tube_distances.shape[1]
         for i in range(n):
-            ax.plot(log.t, err[:, i], lw=1.2, label=f"agent {i}")
+            ax.plot(log.t, log.tube_distances[:, i], lw=1.2, label=f"agent {i}")
         ax.set_xlabel("t [s]")
         ax.set_ylabel("position error [m]")
-        ax.set_title("Tracking error per agent")
+        ax.set_title("Tracking error per agent (distance to assigned setpoint)")
         ax.legend(loc="best", fontsize=9)
         return _saved(fig, out)
 
@@ -137,6 +136,22 @@ def plot_solve_times(
         ax.set_ylabel("solve time [ms]")
         ax.set_title("Solve time: centralized vs distributed")
         ax.legend(loc="best", fontsize=9)
+        return _saved(fig, out)
+
+
+def plot_formation_deviation(log: SimulationLog, out: str | Path) -> Path:
+    """Plot mean inter-agent formation deviation over time."""
+    with plt.rc_context(_RC):
+        fig, ax = plt.subplots(figsize=(9, 4))
+        ax.plot(log.t, log.formation_deviation, "C0-", lw=1.2)
+        ax.set_xlabel("t [s]")
+        ax.set_ylabel("mean pairwise deviation [m]")
+        ax.set_title(
+            f"Formation deviation — mean={log.formation_deviation.mean():.3f}, "
+            f"max={log.formation_deviation.max():.3f}"
+        )
+        ax.grid(True, alpha=0.3)
+        fig.tight_layout()
         return _saved(fig, out)
 
 

@@ -183,7 +183,9 @@ class SimulationRunner:
         states[0] = self.initial_states
         center0 = self.tube.center(0.0)
         for i in range(n):
-            tube_distances[0, i] = float(np.linalg.norm(states[0, i, 0:3] - center0))
+            tube_distances[0, i] = float(
+                np.linalg.norm(states[0, i, 0:3] - (center0 + self.offsets[i]))
+            )
         pairwise[0] = self._pairwise_distances(states[0, :, 0:3])
         form_dev[0] = self._formation_deviation(states[0, :, 0:3])
         tube_radius_traj[0] = self.tube.radius(0.0)
@@ -221,7 +223,7 @@ class SimulationRunner:
             center_next = self.tube.center(t_next)
             for i in range(n):
                 tube_distances[k + 1, i] = float(
-                    np.linalg.norm(states[k + 1, i, 0:3] - center_next)
+                    np.linalg.norm(states[k + 1, i, 0:3] - (center_next + self.offsets[i]))
                 )
             pairwise[k + 1] = self._pairwise_distances(states[k + 1, :, 0:3])
             form_dev[k + 1] = self._formation_deviation(states[k + 1, :, 0:3])

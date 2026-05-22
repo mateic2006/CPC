@@ -6,8 +6,13 @@ Each function returns a reference array shaped ``(6, T)`` whose rows are
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+from typing import Any
+
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+
+from dmpc_uav.tube.radius_profile import Strangulation
 
 
 def step_reference(
@@ -62,3 +67,51 @@ def circular_reference(
     ref[4, :] = radius * omega * np.cos(omega * t)
     ref[5, :] = 0.0
     return ref
+
+
+@dataclass
+class SlalomScenario:
+    """End-to-end scenario for the strangulation + reconfig demo."""
+
+    waypoints: NDArray[np.float64]
+    strangulations: list[Strangulation]
+    r_max: float
+    v_nominal: float
+    formation_pattern: str
+    n_agents: int
+    spacing: float
+    T_final: float
+    d_safe: float
+    comm_radius: float
+    extras: dict[str, Any] = field(default_factory=dict)
+
+
+def build_default_slalom(n_agents: int = 4) -> SlalomScenario:
+    """Default slalom scenario per Spec 1 (4-waypoint zigzag, 3 dips)."""
+    waypoints = np.array(
+        [
+            [0.0, 0.0, 2.0],
+            [3.0, 2.0, 2.0],
+            [6.0, -2.0, 2.0],
+            [9.0, 2.0, 2.0],
+            [12.0, 0.0, 2.0],
+        ],
+        dtype=np.float64,
+    )
+    strangulations = [
+        Strangulation(s_center=3.5, r_min=0.5, sigma=0.7),
+        Strangulation(s_center=8.0, r_min=0.4, sigma=0.7),
+        Strangulation(s_center=12.5, r_min=0.5, sigma=0.7),
+    ]
+    return SlalomScenario(
+        waypoints=waypoints,
+        strangulations=strangulations,
+        r_max=1.5,
+        v_nominal=0.8,
+        formation_pattern="v",
+        n_agents=n_agents,
+        spacing=1.0,
+        T_final=14.0,
+        d_safe=0.6,
+        comm_radius=5.0,
+    )

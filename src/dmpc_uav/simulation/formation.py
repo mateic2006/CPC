@@ -93,3 +93,17 @@ def _grid(n: int, spacing: float) -> NDArray[np.float64]:
         out[i, 0] = (c - (cols - 1) / 2.0) * spacing
         out[i, 1] = (r - (rows - 1) / 2.0) * spacing
     return out
+
+
+def relative_offsets(
+    pattern: str,
+    n_agents: int,
+    spacing: float,
+) -> NDArray[np.float64]:
+    """Return ``(n, n, 3)`` matrix where ``[i, j] = o_j - o_i`` is the nominal
+    relative offset from agent ``i`` to agent ``j`` in the given pattern.
+
+    Skew-symmetric: ``[i, j] == -[j, i]``. Diagonal is zero.
+    """
+    offsets = formation_offsets(pattern, n_agents, spacing)
+    return offsets[None, :, :] - offsets[:, None, :]

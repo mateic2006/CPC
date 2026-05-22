@@ -1,7 +1,13 @@
-"""Reference-trajectory builders for single-agent MPC tests.
+"""Scenario builders.
 
-Each function returns a reference array shaped ``(6, T)`` whose rows are
-``[px, py, pz, vx, vy, vz]`` so the values can be fed directly to the MPC.
+Two flavours coexist here:
+
+* ``step_reference`` / ``circular_reference`` — single-agent reference
+  trajectories used by Stage 1 tests. Each returns ``(6, T)`` arrays whose
+  rows are ``[px, py, pz, vx, vy, vz]``.
+* ``SlalomScenario`` + ``build_default_slalom`` — full multi-agent scenario
+  config (waypoints, strangulations, formation pattern, horizon) consumed
+  by Stage 2 (centralized) and Stage 3 (DMPC) entry points.
 """
 
 from __future__ import annotations

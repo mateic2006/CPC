@@ -193,7 +193,24 @@ class LocalMPC:
         neighbor_predictions: ArrayLike,
         d_safe_per_neighbor: ArrayLike,
     ) -> tuple[NDArray[np.float64], NDArray[np.float64], dict[str, Any]]:
-        """Solve and return ``(u_first, x_predicted, info)``."""
+        """Solve and return ``(u_first, x_predicted, info)``.
+
+        Args:
+            x_current: Current state, shape ``(6,)``.
+            p_tube_trajectory: Tube center on the horizon, shape ``(3, N + 1)``.
+            r_tube_trajectory: Tube radius on the horizon, shape ``(N + 1,)``.
+                Must be strictly positive at every index.
+            neighbor_predictions: Frozen neighbour position snapshots,
+                shape ``(n_other, 3, N + 1)``.
+            d_safe_per_neighbor: Per-neighbour safety distance, shape
+                ``(n_other,)``. Setting an entry to 0 deactivates that
+                slot's collision constraint without rebuilding ``Opti``.
+
+        Returns:
+            ``(u_first, x_predicted, info)`` where ``u_first`` has shape
+            ``(3,)``, ``x_predicted`` has shape ``(6, N + 1)``, and
+            ``info`` contains ``solve_time_ms`` and ``tube_slack_max``.
+        """
         x0 = np.asarray(x_current, dtype=np.float64).reshape(self.nx)
         p_tube = np.asarray(p_tube_trajectory, dtype=np.float64)
         r_tube = np.asarray(r_tube_trajectory, dtype=np.float64)
@@ -291,6 +308,8 @@ class DistributedMPC:
             raise ValueError(f"n_agents must be >= 1, got {n_agents}")
         if comm_graph.n_agents != n_agents:
             raise ValueError("comm_graph.n_agents mismatch")
+        if d_safe < 0:
+            raise ValueError(f"d_safe must be non-negative, got {d_safe}")
         d_rel = np.asarray(d_rel_nom, dtype=np.float64)
         if d_rel.shape != (n_agents, n_agents, 3):
             raise ValueError(
@@ -373,7 +392,10 @@ class DistributedMPC:
         self.comm_graph.update(positions)
         self._ensure_buffer(x_arr)
 
-        snapshot = [pred.copy() for pred in self._predictions if pred is not None]
+        assert all(p is not None for p in self._predictions), (
+            "predictions buffer not initialized; call _ensure_buffer first"
+        )
+        snapshot = [pred.copy() for pred in self._predictions]  # type: ignore[union-attr]
 
         u_full = np.zeros(self.n_agents * 3, dtype=np.float64)
         new_predictions: list[NDArray[np.float64]] = [

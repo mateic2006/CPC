@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import numpy as np
-import pytest
 
 from dmpc_uav.controllers.comm_graph import CommunicationGraph
-from dmpc_uav.controllers.mpc_dmpc import DistributedMPC, LocalMPC
+from dmpc_uav.controllers.mpc_dmpc import DistributedMPC
 from dmpc_uav.dynamics.double_integrator import DoubleIntegrator3D
 from dmpc_uav.simulation.formation import formation_offsets, relative_offsets
 from dmpc_uav.simulation.runner import SimulationRunner

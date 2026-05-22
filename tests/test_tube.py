@@ -132,6 +132,38 @@ class TestVirtualTube:
             VirtualTube(path, radius=0.1, v_nominal=0.0)
 
 
+class TestRadiusTrajectory:
+    def test_constant_radius_returns_constant_vector(self) -> None:
+        path = LinePath([0.0, 0.0, 0.0], [10.0, 0.0, 0.0])
+        tube = VirtualTube(path=path, radius=1.5, v_nominal=1.0)
+        out = tube.radius_trajectory(t0=0.0, dt=0.1, n_points=11)
+        assert out.shape == (11,)
+        np.testing.assert_allclose(out, 1.5)
+
+    def test_varying_radius_has_dip_at_strangulation(self) -> None:
+        from dmpc_uav.tube.radius_profile import Strangulation, multi_gaussian_strangulation
+
+        path = LinePath([0.0, 0.0, 0.0], [10.0, 0.0, 0.0])
+        r_fn = multi_gaussian_strangulation(
+            r_max=1.5,
+            strangulations=[Strangulation(s_center=5.0, r_min=0.4, sigma=0.7)],
+            d_safe_floor=0.3,
+        )
+        tube = VirtualTube(path=path, radius=r_fn, v_nominal=1.0)
+        # 51 samples at dt=0.1 from t=0 to t=5.0 -> s in [0, 5]; dip near the end.
+        out = tube.radius_trajectory(t0=0.0, dt=0.1, n_points=51)
+        assert out.shape == (51,)
+        assert np.isclose(out[-1], 0.4, atol=1e-6)   # at s=5.0
+        assert np.isclose(out[0], 1.5, atol=1e-4)    # 7 sigma away
+
+    def test_radius_trajectory_clamped_after_path_end(self) -> None:
+        path = LinePath([0.0, 0.0, 0.0], [2.0, 0.0, 0.0])  # length = 2 m
+        tube = VirtualTube(path=path, radius=1.5, v_nominal=1.0)
+        out = tube.radius_trajectory(t0=5.0, dt=0.1, n_points=10)
+        # After path end, s_of_t clamps to total_length; radius stays at r_max.
+        np.testing.assert_allclose(out, 1.5)
+
+
 class TestTubeMPC:
     @pytest.fixture
     def setup(

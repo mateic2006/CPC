@@ -85,3 +85,12 @@ class VirtualTube:
         for k in range(n_points):
             out[:, k] = self.center(t0 + k * dt)
         return out
+
+    def radius_trajectory(
+        self, t0: float, dt: float, n_points: int
+    ) -> NDArray[np.float64]:
+        """Return ``(n_points,)`` of tube radii at times ``t0 + k*dt``."""
+        out = np.zeros(n_points, dtype=np.float64)
+        for k in range(n_points):
+            out[k] = self.radius(t0 + k * dt)
+        return out

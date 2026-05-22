@@ -4,13 +4,14 @@
 PYTHON := python
 UV := uv
 
-.PHONY: help install test lint format typecheck \
+.PHONY: help install test test-slow lint format typecheck \
         run-single run-centralized run-dmpc run-comparison clean
 
 help:
 	@echo "Available targets:"
 	@echo "  install         - create venv and install runtime + dev deps"
-	@echo "  test            - run pytest"
+	@echo "  test            - run pytest (skips slow integration tests)"
+	@echo "  test-slow       - run slow integration tests (centralized + dmpc e2e)"
 	@echo "  lint            - run ruff check + mypy"
 	@echo "  format          - run ruff format"
 	@echo "  typecheck       - run mypy only"
@@ -25,6 +26,9 @@ install:
 
 test:
 	$(UV) run pytest
+
+test-slow:
+	$(UV) run pytest -m slow
 
 lint:
 	$(UV) run ruff check src tests scripts

@@ -121,7 +121,7 @@ def main(config_path: Path = DEFAULT_CONFIG) -> int:
 
     plot_inter_agent_distances(log, d_safe, OUTPUT_DIR / "inter_agent_distances")
 
-    decimate = max(1, runner.n_steps // 80)
+    decimate = max(1, runner.n_steps // 140)
     Animator2D(log, tube, decimate=decimate).save(
         OUTPUT_DIR / "animation_2d.mp4", fps=20
     )

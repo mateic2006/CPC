@@ -114,9 +114,18 @@ class Animator3D:
             ]
         )
         margin = 0.3
-        ax.set_xlim(all_xyz[:, 0].min() - margin, all_xyz[:, 0].max() + margin)
-        ax.set_ylim(all_xyz[:, 1].min() - margin, all_xyz[:, 1].max() + margin)
-        ax.set_zlim(all_xyz[:, 2].min() - margin, all_xyz[:, 2].max() + margin)
+        xlo, xhi = all_xyz[:, 0].min() - margin, all_xyz[:, 0].max() + margin
+        ylo, yhi = all_xyz[:, 1].min() - margin, all_xyz[:, 1].max() + margin
+        zlo, zhi = all_xyz[:, 2].min() - margin, all_xyz[:, 2].max() + margin
+        ax.set_xlim(xlo, xhi)
+        ax.set_ylim(ylo, yhi)
+        ax.set_zlim(zlo, zhi)
+        # Box aspect proportional to physical extents so the long slalom axis
+        # is rendered visibly longer than the cross-section axes.
+        ax.set_box_aspect((xhi - xlo, yhi - ylo, zhi - zlo))
+        # Camera closer to the action: lower elevation reveals the cross-section
+        # ring narrowing inside strangulations.
+        ax.view_init(elev=22, azim=-65)
         ax.set_xlabel("x [m]")
         ax.set_ylabel("y [m]")
         ax.set_zlabel("z [m]")

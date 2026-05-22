@@ -161,9 +161,7 @@ class Animator3D:
         # Update the dynamic radius circle using the per-frame tube radius.
         r_now = float(self.log.tube_radius_trajectory[idx])
         c_now = self.tube.center(t)
-        tang_now = self.tube.path.tangent(
-            float(np.linalg.norm(c_now - self.tube.path.position(0.0)))
-        )
+        tang_now = self.tube.path.tangent(self.tube.s_of_t(t))
         cx, cy, cz = _circle_xyz(c_now, tang_now, r_now)
         self._radius_circle.set_data(cx, cy)
         self._radius_circle.set_3d_properties(cz)

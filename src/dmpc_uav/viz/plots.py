@@ -150,7 +150,6 @@ def plot_formation_deviation(log: SimulationLog, out: str | Path) -> Path:
             f"Formation deviation — mean={log.formation_deviation.mean():.3f}, "
             f"max={log.formation_deviation.max():.3f}"
         )
-        ax.grid(True, alpha=0.3)
         fig.tight_layout()
         return _saved(fig, out)
 

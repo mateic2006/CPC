@@ -67,9 +67,12 @@ class TestSlalomCentralized:
         deviations = form_dev[1:-1]
         peaks: list[int] = []
         for k in range(1, len(deviations) - 1):
-            if deviations[k] > deviations[k - 1] and deviations[k] > deviations[k + 1]:
-                if deviations[k] > 0.1:
-                    peaks.append(k)
+            if (
+                deviations[k] > deviations[k - 1]
+                and deviations[k] > deviations[k + 1]
+                and deviations[k] > 0.1
+            ):
+                peaks.append(k)
         assert len(peaks) >= 2, (
             f"expected >= 2 peaks in formation deviation, found {len(peaks)}"
         )

@@ -55,8 +55,8 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["B", "N802", "N806"]
-"scripts/**" = ["N802"]
+"tests/**" = ["B", "N802", "N803", "N806"]
+"scripts/**" = ["N802", "N803"]
 # Control-theory matrix/horizon names (Q, R, N, ...) follow standard MPC notation.
 "src/dmpc_uav/controllers/**" = ["N803", "N806"]
 "src/dmpc_uav/simulation/runner.py" = ["N803", "N806"]

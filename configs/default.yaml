@@ -1,53 +1,59 @@
 # Default configuration for the DMPC UAV simulator.
-# All values are reasonable starting points; tune per scenario.
+# Stage 2/3 (centralized + DMPC) consume the `w_*` cost weights and the
+# strangulation list. Stage 1 (single agent) consumes the legacy Q/Q_terminal
+# block kept at the bottom of `mpc`.
 
 simulation:
-  dt: 0.05            # integration / control sample time [s]
-  T_final: 20.0       # total simulated time [s]
-  seed: 42            # RNG seed for reproducibility
+  dt: 0.05
+  T_final: 14.0
+  seed: 42
 
 dynamics:
-  mass: 1.5           # per-agent mass [kg]
-  # Per-axis acceleration limits applied to the MPC input [m/s^2].
+  mass: 1.5
   u_max: [4.0, 4.0, 4.0]
   u_min: [-4.0, -4.0, -4.0]
 
 mpc:
-  N: 20               # prediction horizon (steps)
-  # Stage cost weights on the state diag(Q): [px, py, pz, vx, vy, vz].
-  Q: [10.0, 10.0, 10.0, 1.0, 1.0, 1.0]
-  # Stage cost weights on the input diag(R): [ax, ay, az].
+  N: 20
   R: [0.1, 0.1, 0.1]
-  # Terminal cost weights diag(Q_terminal): [px, py, pz, vx, vy, vz].
+  # --- Stage 2/3 weights (new formulation) ---
+  w_path: 1.0
+  w_form: 5.0
+  w_vel: 0.5
+  w_path_term: 5.0
+  w_form_term: 25.0
+  slack_penalty_tube: 1.0e3
+  slack_penalty_collision: 1.0e4
+  # --- Stage 1 legacy weights (SingleAgentMPC + TubeMPC) ---
+  Q: [10.0, 10.0, 10.0, 1.0, 1.0, 1.0]
   Q_terminal: [50.0, 50.0, 50.0, 5.0, 5.0, 5.0]
-  slack_penalty: 1.0e3   # quadratic penalty on slack for soft constraints
+  slack_penalty: 1.0e3
 
 tube:
-  radius: 1.0         # tube radius around the centerline [m]
-  path_type: "line"   # one of: "line" | "circle" | "waypoints"
+  r_max: 1.5
+  path_type: "waypoints"
   path_params:
-    # Parameters for path_type == "line"
-    start: [0.0, 0.0, 2.0]
-    end:   [20.0, 0.0, 2.0]
-    # Example for "circle":
-    #   center: [0.0, 0.0, 2.0]
-    #   radius: 5.0
-    #   plane: "xy"
-    # Example for "waypoints":
-    #   points:
-    #     - [0.0, 0.0, 2.0]
-    #     - [5.0, 5.0, 2.0]
-    #     - [10.0, 0.0, 2.0]
+    points:
+      - [ 0.0,  0.0, 2.0]
+      - [ 3.0,  2.0, 2.0]
+      - [ 6.0, -2.0, 2.0]
+      - [ 9.0,  2.0, 2.0]
+      - [12.0,  0.0, 2.0]
+  v_nominal: 0.8
+  strangulations:
+    - { s_center:  3.5, r_min: 0.5, sigma: 0.7 }
+    - { s_center:  8.0, r_min: 0.4, sigma: 0.7 }
+    - { s_center: 12.5, r_min: 0.5, sigma: 0.7 }
 
 formation:
-  pattern: "triangle" # one of: "triangle" | "line" | "v" | "grid"
-  n_agents: 3         # number of UAVs in the formation
-  spacing: 1.5        # nominal inter-agent spacing [m]
+  pattern: "v"
+  n_agents: 4
+  spacing: 1.0
 
 dmpc:
-  scheme: "sequential"  # one of: "sequential" | "parallel" | "admm"
-  comm_radius: 5.0      # neighbour visibility radius [m]
-  max_iters: 5          # max coordination iterations per timestep
+  scheme: "parallel"
+  comm_radius: 5.0
+  max_iters: 5
 
 collision:
-  d_safe: 0.6         # minimum allowed inter-agent distance [m]
+  d_safe: 0.6

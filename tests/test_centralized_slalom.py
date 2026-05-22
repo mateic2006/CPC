@@ -177,3 +177,8 @@ class TestCentralizedClosedLoop:
         assert log.formation_deviation.max() > 0.1, (
             "expected visible compression in the strangulation"
         )
+        # Collision safety must be respected even when the formation compresses.
+        assert float(log.pairwise_distances.min()) >= mpc.d_safe - 0.05, (
+            f"min pairwise distance {float(log.pairwise_distances.min()):.3f} "
+            f"violates d_safe={mpc.d_safe} by more than tolerance"
+        )

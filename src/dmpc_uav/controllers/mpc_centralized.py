@@ -34,6 +34,8 @@ if TYPE_CHECKING:
 
 
 class CentralizedMPC:
+    """Joint MPC over every agent in the formation (slalom formulation)."""
+
     def __init__(
         self,
         dynamics: DoubleIntegrator3D,
@@ -83,6 +85,8 @@ class CentralizedMPC:
         self.R: NDArray[np.float64] = _as_square(R, self.nu_per, "R")
         self.u_min: NDArray[np.float64] = np.asarray(u_min, dtype=np.float64).reshape(self.nu_per)
         self.u_max: NDArray[np.float64] = np.asarray(u_max, dtype=np.float64).reshape(self.nu_per)
+        if np.any(self.u_min > self.u_max):
+            raise ValueError("u_min must be <= u_max element-wise")
         self.d_rel_nom: NDArray[np.float64] = d_rel
 
         a_d, b_d = dynamics.matrices(dt)
@@ -207,6 +211,22 @@ class CentralizedMPC:
         p_tube_trajectory: ArrayLike,
         r_tube_trajectory: ArrayLike,
     ) -> tuple[NDArray[np.float64], dict[str, Any]]:
+        """Solve and return ``(u_first_flat, info)``.
+
+        Args:
+            t: Current simulation time (logged in the info dict only).
+            x_flat: Stacked state, shape ``(6 * n_agents,)``.
+            p_tube_trajectory: Tube center replicated per agent,
+                shape ``(3 * n_agents, N + 1)``.
+            r_tube_trajectory: Tube radius along the horizon, shape
+                ``(N + 1,)``. Must be strictly positive.
+
+        Returns:
+            ``(u_first_flat, info)`` where ``u_first_flat`` has shape
+            ``(3 * n_agents,)`` and ``info`` contains ``solve_time_ms``,
+            ``tube_slack``, ``collision_slack``, ``x_predicted``,
+            ``adjacency``, and ``t``.
+        """
         n = self.n_agents
         nx = self.nx_per
         nu = self.nu_per
@@ -221,6 +241,10 @@ class CentralizedMPC:
         if r_tube.shape != (self.N + 1,):
             raise ValueError(
                 f"r_tube_trajectory must have shape ({self.N + 1},), got {r_tube.shape}"
+            )
+        if np.any(r_tube <= 0):
+            raise ValueError(
+                f"r_tube_trajectory must be strictly positive, got min={r_tube.min()}"
             )
 
         self._opti.set_value(self._par_x0, x0)

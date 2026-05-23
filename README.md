@@ -22,7 +22,6 @@ src/dmpc_uav/
     mpc_centralized.py     # Joint MPC over all agents (oracle, slalom cost)
     mpc_dmpc.py            # LocalMPC + DistributedMPC (Jacobi) + ADMMDistributedMPC
     comm_graph.py          # Static / radius-based communication graph
-    centralized.py / distributed.py / nominal.py   # Old stubs (unused)
   tube/
     path.py                # LinePath / CircularPath / WaypointPath
     virtual_tube.py        # Time-parameterized tube around a path
@@ -273,7 +272,6 @@ for exact version pins.
 | Slow integration tests (`make test-slow`) | done |
 | `MultiRotorDynamics` (12-state) | stub |
 | `config.py` pydantic loader | stub |
-| `nominal.py`, `centralized.py`, `distributed.py` (legacy stubs) | unused |
 | `run_comparison.py` (Stage 4 KPI report) | done |
 | `ADMMDistributedMPC` (multi-iter synchronous Jacobi sweeps) | done |
 | Sequential coordination scheme | not implemented — out of scope |

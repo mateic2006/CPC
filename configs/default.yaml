@@ -58,11 +58,15 @@ dmpc:
   scheme: "parallel"     # "parallel" | "admm" — default Jacobi for back-compat
   comm_radius: 5.0
   max_iters: 5           # DEPRECATED — was never read in Spec 1. Use dmpc.admm.max_iters instead.
-  admm:                  # NEW (Spec 2)
-    max_iters: 5
+  admm:                  # ADMM/multi-iter Jacobi (Spec 2)
+    max_iters: 5         # upper bound on synchronous Jacobi sweeps per step
+    tol_prim: 0.01       # m — snapshot-change tolerance for early stop
+    # The two values below are accepted for back-compat with the spec but
+    # IGNORED by ADMMDistributedMPC (which runs multi-iter Jacobi internally,
+    # without an augmented-Lagrangian penalty). See the design-doc deviation
+    # notes for the rationale.
     rho: 1.0
-    tol_prim: 0.01       # m
-    tol_dual: 0.1        # m
+    tol_dual: 0.1
 
 collision:
   d_safe: 0.6

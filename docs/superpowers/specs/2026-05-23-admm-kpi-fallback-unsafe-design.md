@@ -1,8 +1,23 @@
 # Spec 2 — ADMM coordination + Stage 4 KPI driver + `fallback_unsafe_count`
 
 **Data**: 2026-05-23
-**Status**: Approved (brainstorm) — pending implementation plan
+**Status**: Implemented with deviation (vezi §0)
 **Scope**: Spec 2 din decompunerea în 2 specs. Spec 1 (strangulare tub + reconfigurare formație) este implementat și merged.
+
+## 0. Implementation deviation — ADMM → multi-iter Jacobi
+
+> **Important pentru cititorii viitori:** restul acestui document descrie schema ADMM clasică cu termen quadratic de consens (`(ρ/2)‖p_i − z_ij‖² + (p_i − z_ij)ᵀμ_ij` în LocalMPC, plus update primal/dual standard pe muchii). La implementare (Task 5/6 din plan), această schemă **nu a convers**: pe scenariul slalom default, ADMM rămânea cu 28 cm în spatele Jacobi-ului 1-iter la `formation_dev_max` și sparge formația chiar în tub larg. Cauza: termenul ADMM `(ρ/2)‖p_i − z_ij‖²` trage agentul `i` spre poziția vecinului `j` (z_ij e consensul pe poziția vecinului), ceea ce colapsează formația. Un design ADMM corect ar fi cerut variabile primale duplicate (copia lui i a stării lui j inclusă în NLP-ul lui i) — refactor major peste scope.
+>
+> **Decizia adoptată:** `ADMMDistributedMPC` păstrează numele public (pentru config-file și API compatibility), dar rulează intern **multiple iterații Jacobi sincrone per step**. La fiecare iterație, fiecare agent re-rezolvă LocalMPC-ul propriu cu snapshot-ul vecinilor actualizat cu predicțiile lor curente. Termenul ADMM din LocalMPC este construit dar dezactivat (fiecare instanță e creată cu `rho=0.0`).
+>
+> **Consecințe ale deviației:**
+> - Reziduul primal `r_prim` măsoară schimbarea snapshot-ului între iterații (`max‖p_i_new − p_i_old‖`), nu deviația de la consens.
+> - Reziduul dual `r_dual_final` din `info` este mereu `0.0` (nu se calculează).
+> - Parametrii `rho` și `tol_dual` din YAML (`dmpc.admm`) sunt acceptați pentru back-compat dar **ignorați**.
+> - Doar `max_iters` și `tol_prim` modelează comportamentul.
+> - Rezultate empiric: ADMM-ul rebrand ajunge la `formation_dev_max ≈ 0.79 m` față de Centralized `0.64 m` și Jacobi 1-iter `1.97 m` — rivalizează cu oracle-ul.
+>
+> **Restul specului** (§§ 3.1–3.6) descrie designul original ADMM ca referință pentru un eventual refactor corect cu variabile primale duplicate. Citește cu această distincție în minte.
 
 ## 1. Motivație și scop
 

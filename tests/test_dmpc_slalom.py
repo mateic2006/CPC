@@ -121,7 +121,7 @@ class TestDistributedMPCFallbackUnsafe:
             x0[i * 6: i * 6 + 3] = offs[i]
         p_tube = np.tile(np.zeros((3, 11)), (3, 1))  # (9, 11) — centerline at origin
         r_tube = np.full(11, 1.5)
-        u, info = dmpc.solve_step(0.0, x0, p_tube, r_tube)
+        _, info = dmpc.solve_step(0.0, x0, p_tube, r_tube)
         assert "fallback_unsafe_count" in info
         assert isinstance(info["fallback_unsafe_count"], int)
         assert info["fallback_unsafe_count"] <= info["fallback_count"]
@@ -192,7 +192,7 @@ class TestLocalMPCAdmmExtension:
         d_safe_vec = np.array([0.6, 0.6])
         z = np.zeros((n_other, 3, N + 1))
         dual = np.zeros((n_other, 3, N + 1))
-        u_first, x_pred, info = lmpc.solve(
+        u_first, _, _ = lmpc.solve(
             x0, p_tube, r_tube, neighbor_preds, d_safe_vec,
             z_neighbors=z, dual_neighbors=dual,
         )

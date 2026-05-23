@@ -810,11 +810,10 @@ class ADMMDistributedMPC:
                         x_i, p_tube_i, r_tube, neighbor_preds, d_safe_vec,
                         z_neighbors=z_for_i, dual_neighbors=dual_for_i,
                     )
-                    if iter_idx == self.max_iters - 1 or True:
-                        solve_ms_per_agent[i] += float(info_i["solve_time_ms"])
-                        tube_slack_max[i] = max(
-                            tube_slack_max[i], float(info_i["tube_slack_max"])
-                        )
+                    solve_ms_per_agent[i] += float(info_i["solve_time_ms"])
+                    tube_slack_max[i] = max(
+                        tube_slack_max[i], float(info_i["tube_slack_max"])
+                    )
                 except Exception:
                     u_first, x_pred = self._fallback(i, x_i)
                     if iter_idx == self.max_iters - 1:

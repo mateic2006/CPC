@@ -20,7 +20,7 @@ src/dmpc_uav/
     mpc_single.py          # Single-agent linear MPC (CasADi Opti + IPOPT)
     mpc_tube.py            # Single-agent MPC with soft tube membership
     mpc_centralized.py     # Joint MPC over all agents (oracle, slalom cost)
-    mpc_dmpc.py            # LocalMPC + Jacobi DistributedMPC (slalom cost)
+    mpc_dmpc.py            # LocalMPC + DistributedMPC (Jacobi) + ADMMDistributedMPC
     comm_graph.py          # Static / radius-based communication graph
     centralized.py / distributed.py / nominal.py   # Old stubs (unused)
   tube/
@@ -31,19 +31,22 @@ src/dmpc_uav/
     formation.py           # triangle / line / v / grid offsets + relative_offsets
     runner.py              # Closed-loop driver + SimulationLog
     scenarios.py           # Stage 1 references + SlalomScenario / build_default_slalom
+    kpi.py                 # ControllerKPI + compute_kpi (used by Stage 4 driver)
   viz/
     animator_2d.py / animator_3d.py   # mp4 animations (variable-radius tube)
+    multi_animator.py      # side-by-side 2D/3D animations for Stage 4 comparison
     plots.py               # tracking error, tube, inter-agent, formation deviation
   config.py                # YAML loader (stub, currently bypassed)
 configs/default.yaml       # All tunable parameters
 scripts/
   run_single_agent.py      # Stage 1
   run_centralized.py       # Stage 2 (slalom)
-  run_dmpc.py              # Stage 3 (slalom)
-  run_comparison.py        # Stage 4 (stub)
+  run_dmpc.py              # Stage 3 (slalom; --scheme {parallel,admm})
+  run_comparison.py        # Stage 4 (3-way KPI comparison)
 tests/                     # pytest suites for each stage
 outputs/                   # logs, figures, animations (created on first run)
-docs/superpowers/          # spec + plan from Spec 1 (strangulation + reconfig)
+docs/superpowers/          # design specs and implementation plans
+                           # (Spec 1: strangulation+reconfig, Spec 2: ADMM+KPI)
 ```
 
 ## Setup
@@ -71,13 +74,16 @@ land under `outputs/<stage>/`.
 ```bash
 make run-single        # Stage 1 — single agent, step + circle + tube tracking
 make run-centralized   # Stage 2 — 4-UAV V-formation, slalom + strangulations, joint MPC
-make run-dmpc          # Stage 3 — same scenario, distributed MPC (Jacobi sweep)
-make run-comparison    # Stage 4 — not yet implemented
+make run-dmpc          # Stage 3 — same scenario, distributed MPC (Jacobi by default)
+make run-comparison    # Stage 4 — runs all three controllers + emits KPI report
 ```
 
-Or directly: `uv run python scripts/run_dmpc.py`. Stage 2/3 scripts read
-`configs/default.yaml` and the slalom scenario constants (waypoints, dip
-locations, formation pattern) from `scenarios.build_default_slalom()`.
+Or directly: `uv run python scripts/run_dmpc.py [--scheme {parallel,admm}]`.
+Stage 2/3 scripts read `configs/default.yaml` and the slalom scenario
+constants (waypoints, dip locations, formation pattern) from
+`scenarios.build_default_slalom()`. Stage 3 picks the coordination
+scheme from `dmpc.scheme` in the YAML; the `--scheme` CLI flag
+overrides it for one run.
 
 ## What each stage does
 
@@ -188,7 +194,9 @@ Per stage, scripts write:
   boundary). Needs `ffmpeg`.
 
 DMPC also writes `dmpc_extras.npz` with per-agent solve time, neighbour
-counts, disagreement, and fallback counts.
+counts, disagreement, fallback counts (`fallback_count`,
+`fallback_unsafe_count`), and — when `--scheme admm` is selected — the
+per-step iteration count (`admm_iters`).
 
 ## Configuration
 
@@ -210,6 +218,45 @@ counts, disagreement, and fallback counts.
 
 Stage scripts read this file directly with `pyyaml`; the `pydantic` config
 loader in `src/dmpc_uav/config.py` is still a stub.
+
+## Dependencies
+
+Python ≥ 3.11. Managed by `uv` (lockfile `uv.lock`); see `pyproject.toml`
+for exact version pins.
+
+### Runtime
+
+| Package | Used for |
+|---|---|
+| **`numpy`** ≥ 1.26 | Core array library — states, predictions, log tensors, residual computations. |
+| **`scipy`** ≥ 1.11 | Linear algebra helpers (matrix exponential for the ZOH discretisation in `DoubleIntegrator3D`, interpolation primitives in the path/tube layer). |
+| **`casadi`** ≥ 3.6 | Symbolic NLP layer (`casadi.Opti`) plus the bundled IPOPT solver. Used by every MPC controller (`SingleAgentMPC`, `TubeMPC`, `CentralizedMPC`, `LocalMPC`) to build and solve the per-step optimisation. |
+| **`matplotlib`** ≥ 3.8 | Static plots (`viz/plots.py`) and animations (`viz/animator_*.py`, `viz/multi_animator.py`). 3D animation uses `mpl_toolkits.mplot3d`. Mp4 export goes through `matplotlib.animation.FFMpegWriter`. |
+| **`pyyaml`** ≥ 6.0 | Reads `configs/default.yaml` in each stage entry point. |
+| **`tqdm`** ≥ 4.66 | Progress bars in long-running scripts (closed-loop simulations). |
+| **`pydantic`** ≥ 2.5 | Reserved for the typed config loader in `src/dmpc_uav/config.py` (currently a stub). |
+
+### System dependency
+
+| Tool | Used for |
+|---|---|
+| **`ffmpeg`** | Required on `PATH` to write `.mp4` animations. If missing, the animation calls fall back gracefully (Stage 2/3 fall back to `.gif`; Stage 4 skips the animation entirely and only emits the CSV + overlay PNG). |
+
+### Development
+
+| Package | Used for |
+|---|---|
+| **`pytest`** ≥ 8.0 | Test runner. Custom `slow` marker for integration tests (`make test-slow`). |
+| **`ruff`** ≥ 0.4 | Linting + formatting (rules selected in `pyproject.toml`: pycodestyle, pyflakes, isort, bugbear, pyupgrade, naming, simplify, ruff-specific). |
+| **`mypy`** ≥ 1.10 | Static type checking, run in strict mode (`strict = true`) over `src/` and `scripts/`. |
+| **`types-PyYAML`**, **`types-tqdm`** | Type stubs so mypy can check YAML loading and progress-bar usage. |
+
+### Build
+
+| Tool | Used for |
+|---|---|
+| **`hatchling`** | PEP 517 build backend (configured in `pyproject.toml`). |
+| **`uv`** | Environment + dependency resolver; replaces `pip`/`venv` for this project. |
 
 ## Status
 

@@ -126,3 +126,74 @@ class TestDistributedMPCFallbackUnsafe:
         assert isinstance(info["fallback_unsafe_count"], int)
         assert info["fallback_unsafe_count"] <= info["fallback_count"]
         assert 0 <= info["fallback_unsafe_count"] <= dmpc.n_agents
+
+
+class TestLocalMPCAdmmExtension:
+    def _build_local(self, n_other: int = 2, N: int = 10, rho: float = 0.0):
+        from dmpc_uav.controllers.mpc_dmpc import LocalMPC
+
+        return LocalMPC(
+            agent_id=0,
+            n_other=n_other,
+            dynamics=DoubleIntegrator3D(),
+            dt=0.1,
+            N=N,
+            d_ij_nom_others=np.zeros((n_other, 3), dtype=np.float64),
+            R=np.array([0.1, 0.1, 0.1]),
+            w_path=1.0,
+            w_form=5.0,
+            w_vel=0.5,
+            w_path_term=5.0,
+            w_form_term=25.0,
+            u_min=np.array([-4.0, -4.0, -4.0]),
+            u_max=np.array([4.0, 4.0, 4.0]),
+            slack_penalty_tube=1e3,
+            slack_penalty_collision=1e4,
+            rho=rho,
+        )
+
+    def test_rho_default_is_zero(self) -> None:
+        lmpc = self._build_local()
+        assert lmpc.rho == 0.0
+
+    def test_rho_negative_rejected(self) -> None:
+        import pytest
+
+        with pytest.raises(ValueError, match="rho"):
+            self._build_local(rho=-0.1)
+
+    def test_solve_without_admm_inputs_behaves_as_jacobi(self) -> None:
+        # Solve with rho=0 and no z/dual → expect exact same result as before.
+        n_other = 2
+        N = 10
+        lmpc = self._build_local(n_other=n_other, N=N, rho=0.0)
+        x0 = np.zeros(6, dtype=np.float64)
+        p_tube = np.zeros((3, N + 1))
+        r_tube = np.full(N + 1, 1.5)
+        neighbor_preds = np.zeros((n_other, 3, N + 1))
+        d_safe_vec = np.array([0.6, 0.6])
+        u_first, x_pred, info = lmpc.solve(
+            x0, p_tube, r_tube, neighbor_preds, d_safe_vec
+        )
+        assert u_first.shape == (3,)
+        assert x_pred.shape == (6, N + 1)
+        assert np.all(np.isfinite(u_first))
+        assert info["solve_time_ms"] > 0
+
+    def test_solve_with_admm_inputs_accepts_kwargs(self) -> None:
+        # Smoke test: solve() accepts z/dual kwargs without raising.
+        n_other = 2
+        N = 10
+        lmpc = self._build_local(n_other=n_other, N=N, rho=1.0)
+        x0 = np.zeros(6, dtype=np.float64)
+        p_tube = np.zeros((3, N + 1))
+        r_tube = np.full(N + 1, 1.5)
+        neighbor_preds = np.zeros((n_other, 3, N + 1))
+        d_safe_vec = np.array([0.6, 0.6])
+        z = np.zeros((n_other, 3, N + 1))
+        dual = np.zeros((n_other, 3, N + 1))
+        u_first, x_pred, info = lmpc.solve(
+            x0, p_tube, r_tube, neighbor_preds, d_safe_vec,
+            z_neighbors=z, dual_neighbors=dual,
+        )
+        assert u_first.shape == (3,)

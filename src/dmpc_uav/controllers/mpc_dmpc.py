@@ -87,11 +87,14 @@ class LocalMPC:
         u_max: ArrayLike,
         slack_penalty_tube: float,
         slack_penalty_collision: float,
+        rho: float = 0.0,
     ) -> None:
         if N < 1:
             raise ValueError(f"Horizon N must be >= 1, got {N}")
         if n_other < 0:
             raise ValueError(f"n_other must be >= 0, got {n_other}")
+        if rho < 0:
+            raise ValueError(f"rho must be non-negative, got {rho}")
         d_arr = np.asarray(d_ij_nom_others, dtype=np.float64)
         if d_arr.shape != (n_other, 3):
             raise ValueError(
@@ -112,6 +115,7 @@ class LocalMPC:
         self.w_form_term: float = float(w_form_term)
         self.slack_penalty_tube: float = float(slack_penalty_tube)
         self.slack_penalty_collision: float = float(slack_penalty_collision)
+        self.rho: float = float(rho)
 
         self.R: NDArray[np.float64] = _as_square(R, self.nu, "R")
         self.u_min: NDArray[np.float64] = np.asarray(u_min, dtype=np.float64).reshape(self.nu)
@@ -145,6 +149,12 @@ class LocalMPC:
             opti.parameter(3 * self.n_other, self.N + 1) if self.n_other > 0 else None
         )
         d_safe_per_n = opti.parameter(self.n_other) if self.n_other > 0 else None
+        z_neighbors = (
+            opti.parameter(3 * self.n_other, self.N + 1) if self.n_other > 0 else None
+        )
+        dual_neighbors = (
+            opti.parameter(3 * self.n_other, self.N + 1) if self.n_other > 0 else None
+        )
 
         a = ca.DM(self._A)
         b = ca.DM(self._B)
@@ -174,6 +184,20 @@ class LocalMPC:
                     cost = cost + self.w_form * (e.T @ e)
                 e_n = p_neighbors[ps, self.N] - x[0:3, self.N] - d_nom
                 cost = cost + self.w_form_term * (e_n.T @ e_n)
+        # ADMM consensus term: (rho/2) * sum_j sum_k ||p_i(k) - z_j(k)||^2 + (p_i - z_j).T @ mu_j.
+        # rho=0 ⇒ entire term is zero (skipped at build time for performance).
+        if (
+            self.n_other > 0
+            and z_neighbors is not None
+            and dual_neighbors is not None
+            and self.rho > 0.0
+        ):
+            for m in range(self.n_other):
+                ps = slice(m * 3, (m + 1) * 3)
+                for k in range(self.N + 1):
+                    diff = x[0:3, k] - z_neighbors[ps, k]
+                    cost = cost + (self.rho / 2.0) * (diff.T @ diff)
+                    cost = cost + diff.T @ dual_neighbors[ps, k]
         # Slacks.
         cost = cost + self.slack_penalty_tube * ca.sum1(eps_tube)
         if self.n_other > 0:
@@ -220,6 +244,8 @@ class LocalMPC:
         self._par_rtube = r_tube
         self._par_pneighbors = p_neighbors
         self._par_dsafe = d_safe_per_n
+        self._par_zneighbors = z_neighbors
+        self._par_dual = dual_neighbors
 
     def solve(
         self,
@@ -228,6 +254,8 @@ class LocalMPC:
         r_tube_trajectory: ArrayLike,
         neighbor_predictions: ArrayLike,
         d_safe_per_neighbor: ArrayLike,
+        z_neighbors: ArrayLike | None = None,
+        dual_neighbors: ArrayLike | None = None,
     ) -> tuple[NDArray[np.float64], NDArray[np.float64], dict[str, Any]]:
         """Solve and return ``(u_first, x_predicted, info)``.
 
@@ -241,6 +269,14 @@ class LocalMPC:
             d_safe_per_neighbor: Per-neighbour safety distance, shape
                 ``(n_other,)``. Setting an entry to 0 deactivates that
                 slot's collision constraint without rebuilding ``Opti``.
+            z_neighbors: Optional ADMM consensus variables, shape
+                ``(n_other, 3, N + 1)``. Defaults to ``None``; required
+                only when ``rho > 0``. When ``None``, the corresponding
+                Opti parameter is set to zeros (no-op at ``rho = 0``).
+            dual_neighbors: Optional ADMM dual variables (scaled Lagrange
+                multipliers), shape ``(n_other, 3, N + 1)``. Defaults to
+                ``None``; required only when ``rho > 0``. When ``None``,
+                the corresponding Opti parameter is set to zeros.
 
         Returns:
             ``(u_first, x_predicted, info)`` where ``u_first`` has shape
@@ -277,6 +313,36 @@ class LocalMPC:
             )
             d_arr = np.asarray(d_safe_per_neighbor, dtype=np.float64).reshape(self.n_other)
             self._opti.set_value(self._par_dsafe, d_arr)
+
+        if (
+            self.n_other > 0
+            and self._par_zneighbors is not None
+            and self._par_dual is not None
+        ):
+            if z_neighbors is None:
+                z_arr = np.zeros((self.n_other, 3, self.N + 1), dtype=np.float64)
+            else:
+                z_arr = np.asarray(z_neighbors, dtype=np.float64)
+                if z_arr.shape != (self.n_other, 3, self.N + 1):
+                    raise ValueError(
+                        f"z_neighbors must be ({self.n_other}, 3, {self.N + 1}), "
+                        f"got {z_arr.shape}"
+                    )
+            if dual_neighbors is None:
+                dual_arr = np.zeros((self.n_other, 3, self.N + 1), dtype=np.float64)
+            else:
+                dual_arr = np.asarray(dual_neighbors, dtype=np.float64)
+                if dual_arr.shape != (self.n_other, 3, self.N + 1):
+                    raise ValueError(
+                        f"dual_neighbors must be ({self.n_other}, 3, {self.N + 1}), "
+                        f"got {dual_arr.shape}"
+                    )
+            self._opti.set_value(
+                self._par_zneighbors, z_arr.reshape(3 * self.n_other, self.N + 1)
+            )
+            self._opti.set_value(
+                self._par_dual, dual_arr.reshape(3 * self.n_other, self.N + 1)
+            )
 
         if self._u_prev is not None and self._x_prev is not None:
             u_warm = np.zeros((self.nu, self.N))

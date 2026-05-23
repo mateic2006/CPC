@@ -92,3 +92,66 @@ class TestRunnerProtocol:
         log = runner.run()
         assert log.states.shape == (runner.n_steps + 1, 3, 6)
         assert log.inputs.shape == (runner.n_steps, 3, 3)
+
+
+class TestRunnerFallbackFields:
+    def test_log_defaults_to_none_for_centralized(self) -> None:
+        runner, _ = _setup(n_agents=3, N=5)
+        log = runner.run()
+        # Zero-input fake controller does not emit fallback keys; runner should leave None.
+        assert log.fallback_count_per_step is None
+        assert log.fallback_unsafe_count_per_step is None
+        assert log.admm_iters_per_step is None
+
+    def test_log_populates_fallback_when_present_in_info(self) -> None:
+        from dmpc_uav.dynamics.double_integrator import DoubleIntegrator3D
+        from dmpc_uav.simulation.formation import formation_offsets
+        from dmpc_uav.simulation.runner import SimulationRunner
+        from dmpc_uav.tube import LinePath, VirtualTube
+
+        class _FakeWithFallback:
+            N = 5
+            n_agents = 3
+
+            def __init__(self) -> None:
+                self.step = 0
+
+            def solve_step(self, t, x_flat, p_tube_trajectory, r_tube_trajectory):
+                self.step += 1
+                u = np.zeros(3 * self.n_agents, dtype=np.float64)
+                info = {
+                    "solve_time_ms": 1.0,
+                    "tube_slack": np.zeros((self.n_agents, self.N + 1)),
+                    "collision_slack": np.zeros((0, self.N + 1)),
+                    "fallback_count": 1,
+                    "fallback_unsafe_count": 0,
+                }
+                if self.step % 2 == 0:
+                    info["admm_iters"] = 4
+                return u, info
+
+        path = LinePath([0.0, 0.0, 0.0], [10.0, 0.0, 0.0])
+        tube = VirtualTube(path=path, radius=1.5, v_nominal=1.0)
+        dyn = DoubleIntegrator3D()
+        offsets = formation_offsets("triangle", 3, spacing=0.5)
+        initial_states = np.zeros((3, 6))
+        initial_states[:, 0:3] = path.position(0.0) + offsets
+        runner = SimulationRunner(
+            controller=_FakeWithFallback(),
+            dynamics=dyn,
+            tube=tube,
+            offsets=offsets,
+            initial_states=initial_states,
+            T_final=0.5,
+            dt=0.1,
+            r_tube=1.5,
+            d_safe=0.1,
+        )
+        log = runner.run()
+        assert log.fallback_count_per_step is not None
+        assert log.fallback_count_per_step.shape == (runner.n_steps,)
+        assert int(log.fallback_count_per_step.sum()) == runner.n_steps
+        assert log.fallback_unsafe_count_per_step is not None
+        assert int(log.fallback_unsafe_count_per_step.sum()) == 0
+        assert log.admm_iters_per_step is not None
+        assert log.admm_iters_per_step.shape == (runner.n_steps,)

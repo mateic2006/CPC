@@ -67,6 +67,9 @@ class SimulationLog:
     dt: float = 0.0
     predictions: NDArray[np.float64] | None = None  # (T, n, 3, N+1)
     adjacency: NDArray[np.bool_] | None = None      # (T, n, n)
+    fallback_count_per_step: NDArray[np.int64] | None = None         # (T,)
+    fallback_unsafe_count_per_step: NDArray[np.int64] | None = None  # (T,)
+    admm_iters_per_step: NDArray[np.int64] | None = None             # (T,)
     extras: dict[str, Any] = field(default_factory=dict)
 
     def save_npz(self, path: str | Path) -> None:
@@ -90,6 +93,12 @@ class SimulationLog:
             kwargs["predictions"] = self.predictions
         if self.adjacency is not None:
             kwargs["adjacency"] = self.adjacency
+        if self.fallback_count_per_step is not None:
+            kwargs["fallback_count_per_step"] = self.fallback_count_per_step
+        if self.fallback_unsafe_count_per_step is not None:
+            kwargs["fallback_unsafe_count_per_step"] = self.fallback_unsafe_count_per_step
+        if self.admm_iters_per_step is not None:
+            kwargs["admm_iters_per_step"] = self.admm_iters_per_step
         np.savez(str(path), **kwargs)
 
 
@@ -192,6 +201,12 @@ class SimulationRunner:
 
         predictions_buf: list[NDArray[np.float64]] = []
         adjacency_buf: list[NDArray[np.bool_]] = []
+        fallback_count_arr_full = np.zeros(T, dtype=np.int64)
+        fallback_unsafe_arr_full = np.zeros(T, dtype=np.int64)
+        admm_iters_arr_full = np.zeros(T, dtype=np.int64)
+        saw_fallback_count = False
+        saw_fallback_unsafe = False
+        saw_admm_iters = False
 
         x_flat = self.initial_states.reshape(-1)
         for k in range(T):
@@ -211,6 +226,15 @@ class SimulationRunner:
             adj = info.get("adjacency")
             if adj is not None:
                 adjacency_buf.append(np.asarray(adj, dtype=bool).copy())
+            if "fallback_count" in info:
+                fallback_count_arr_full[k] = int(info["fallback_count"])
+                saw_fallback_count = True
+            if "fallback_unsafe_count" in info:
+                fallback_unsafe_arr_full[k] = int(info["fallback_unsafe_count"])
+                saw_fallback_unsafe = True
+            if "admm_iters" in info:
+                admm_iters_arr_full[k] = int(info["admm_iters"])
+                saw_admm_iters = True
             inputs[k] = u_flat.reshape(n, 3)
             x_next = np.zeros_like(x_flat)
             for i in range(n):
@@ -236,6 +260,9 @@ class SimulationRunner:
         adjacency_arr = (
             np.array(adjacency_buf, dtype=bool) if adjacency_buf else None
         )
+        fallback_count_arr = fallback_count_arr_full if saw_fallback_count else None
+        fallback_unsafe_arr = fallback_unsafe_arr_full if saw_fallback_unsafe else None
+        admm_iters_arr = admm_iters_arr_full if saw_admm_iters else None
         return SimulationLog(
             t=t,
             states=states,
@@ -253,6 +280,9 @@ class SimulationRunner:
             dt=self.dt,
             predictions=predictions_arr,
             adjacency=adjacency_arr,
+            fallback_count_per_step=fallback_count_arr,
+            fallback_unsafe_count_per_step=fallback_unsafe_arr,
+            admm_iters_per_step=admm_iters_arr,
         )
 
 

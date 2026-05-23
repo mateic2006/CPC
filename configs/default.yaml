@@ -5,7 +5,11 @@
 
 simulation:
   dt: 0.05
-  T_final: 14.0
+  # Path arc length ~17.2 m at v_nominal=0.8 m/s → ~21.5 s for full traversal.
+  # Stage 2/3/4 entry points read T_final from build_default_slalom (not this
+  # YAML key) so it can be tuned per scenario; this value is kept in sync for
+  # Stage 1 and external users that read the config directly.
+  T_final: 22.0
   seed: 42
 
 dynamics:

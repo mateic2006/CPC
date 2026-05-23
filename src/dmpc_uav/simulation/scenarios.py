@@ -117,7 +117,10 @@ def build_default_slalom(n_agents: int = 4) -> SlalomScenario:
         formation_pattern="v",
         n_agents=n_agents,
         spacing=1.0,
-        T_final=14.0,
+        # Path arc length ~17.2 m; at v_nominal=0.8 m/s a full traversal takes
+        # ~21.5 s. T_final=22.0 leaves ~0.5 s buffer at the last waypoint and
+        # ensures all three strangulations (s_center=3.5/8.0/12.5) are crossed.
+        T_final=22.0,
         d_safe=0.6,
         comm_radius=5.0,
     )

@@ -218,6 +218,25 @@ per-step iteration count (`admm_iters`).
 Stage scripts read this file directly with `pyyaml`; the `pydantic` config
 loader in `src/dmpc_uav/config.py` is still a stub.
 
+## Report figures
+
+The scripts under `scripts/figures/` regenerate four figures that
+summarise the results, suitable for a written report. All write under
+`outputs/figures/`.
+
+| Script | Figure | Purpose |
+|---|---|---|
+| `plot_tube_radius_profile.py` | `tube_radius_profile.png` | The function `r(s)` along the slalom path, showing the three Gaussian dips and the `d_safe` floor — defines the scenario. |
+| `plot_admm_convergence.py` | `admm_convergence.png` | Per-iteration primal residual at four representative simulation steps (start / entering S1 / mid-strangulation / exit). Shows that the multi-iter Jacobi scheme converges within ~3-4 iterations. |
+| `plot_solve_time_histograms.py` | `solve_time_histograms.png` | Per-step solve-time histogram for each controller with p50 / p95 markers — visualises the compute trade-off. |
+| `plot_deviation_per_strangulation.py` | `deviation_per_strangulation.png` | Bar chart of max formation deviation in each of the three strangulation windows, per controller — shows where ADMM beats Jacobi. |
+
+Run all four together via:
+
+```bash
+make figures
+```
+
 ## Dependencies
 
 Python ≥ 3.11. Managed by `uv` (lockfile `uv.lock`); see `pyproject.toml`

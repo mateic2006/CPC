@@ -5,7 +5,8 @@ PYTHON := python
 UV := uv
 
 .PHONY: help install test test-slow lint format typecheck \
-        run-single run-centralized run-dmpc run-comparison clean
+        run-single run-centralized run-dmpc run-comparison \
+        figures clean
 
 help:
 	@echo "Available targets:"
@@ -19,6 +20,7 @@ help:
 	@echo "  run-centralized - run centralized MPC script"
 	@echo "  run-dmpc        - run distributed MPC script"
 	@echo "  run-comparison  - run comparison script"
+	@echo "  figures         - regenerate the report figures in outputs/figures/"
 	@echo "  clean           - remove caches and build artifacts"
 
 install:
@@ -52,6 +54,12 @@ run-dmpc:
 
 run-comparison:
 	$(UV) run python scripts/run_comparison.py
+
+figures:
+	$(UV) run python scripts/figures/plot_tube_radius_profile.py
+	$(UV) run python scripts/figures/plot_admm_convergence.py
+	$(UV) run python scripts/figures/plot_solve_time_histograms.py
+	$(UV) run python scripts/figures/plot_deviation_per_strangulation.py
 
 clean:
 	rm -rf .pytest_cache .mypy_cache .ruff_cache build dist *.egg-info

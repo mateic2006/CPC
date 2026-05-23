@@ -764,6 +764,7 @@ class ADMMDistributedMPC:
             pred_positions[i] = prev_pred
 
         r_prim_final = float("inf")
+        iter_residuals: list[float] = []
         iters_used = 0
 
         for iter_idx in range(self.max_iters):
@@ -816,6 +817,7 @@ class ADMMDistributedMPC:
             r_prim_final = float(
                 np.linalg.norm(pred_positions - pred_positions_old, axis=1).max()
             )
+            iter_residuals.append(r_prim_final)
             if r_prim_final < self.tol_prim:
                 break
 
@@ -847,6 +849,7 @@ class ADMMDistributedMPC:
             "fallback_unsafe_count": fallback_unsafe_count,
             "admm_iters": iters_used,
             "r_prim_final": r_prim_final,
+            "r_prim_per_iter": list(iter_residuals),
             "r_dual_final": 0.0,
             "x_predicted": full_state_predictions,
             "adjacency": self.comm_graph.adjacency(),

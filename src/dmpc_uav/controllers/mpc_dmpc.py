@@ -442,6 +442,7 @@ class DistributedMPC:
         n_neighbors = np.zeros(self.n_agents, dtype=np.int64)
         tube_slack_max = np.zeros(self.n_agents, dtype=np.float64)
         fallback_count = 0
+        fallback_unsafe_count = 0
 
         for i in range(self.n_agents):
             others = self._other_indices(i)
@@ -463,6 +464,10 @@ class DistributedMPC:
             except Exception:
                 u_first, x_pred = self._fallback(i, x_i)
                 fallback_count += 1
+                if _classify_fallback(
+                    x_pred, p_tube_i, r_tube, neighbor_preds, self.d_safe
+                ):
+                    fallback_unsafe_count += 1
                 solve_ms[i] = 0.0
             u_full[i * 3: (i + 1) * 3] = u_first
             new_predictions[i] = x_pred[0:3, :].copy()
@@ -496,6 +501,7 @@ class DistributedMPC:
             "n_neighbors": n_neighbors,
             "disagreement": disagreement,
             "fallback_count": fallback_count,
+            "fallback_unsafe_count": fallback_unsafe_count,
             "x_predicted": full_state_predictions,
             "adjacency": self.comm_graph.adjacency(),
         }

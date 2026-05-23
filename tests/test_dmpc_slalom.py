@@ -108,3 +108,21 @@ class TestDMPCClosedLoop:
         tube = VirtualTube(path=path, radius=1.5, v_nominal=1.0)
         self._runner(dmpc, offs_abs, tube).run()
         assert dmpc.fallback_total == 0
+
+
+class TestDistributedMPCFallbackUnsafe:
+    def test_info_contains_fallback_unsafe_count(self) -> None:
+        dmpc = _build_dmpc(n_agents=3, N=10)
+        x0 = np.zeros(6 * 3, dtype=np.float64)
+        # Place agents in a triangle near origin.
+        from dmpc_uav.simulation.formation import formation_offsets
+        offs = formation_offsets("triangle", 3, spacing=0.5)
+        for i in range(3):
+            x0[i * 6: i * 6 + 3] = offs[i]
+        p_tube = np.tile(np.zeros((3, 11)), (3, 1))  # (9, 11) — centerline at origin
+        r_tube = np.full(11, 1.5)
+        u, info = dmpc.solve_step(0.0, x0, p_tube, r_tube)
+        assert "fallback_unsafe_count" in info
+        assert isinstance(info["fallback_unsafe_count"], int)
+        assert info["fallback_unsafe_count"] <= info["fallback_count"]
+        assert 0 <= info["fallback_unsafe_count"] <= dmpc.n_agents

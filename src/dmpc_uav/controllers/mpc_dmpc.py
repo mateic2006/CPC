@@ -590,23 +590,34 @@ def _as_square(value: ArrayLike, n: int, name: str) -> NDArray[np.float64]:
 
 
 class ADMMDistributedMPC:
-    """Distributed MPC with synchronous round-robin ADMM coordination.
+    """Distributed MPC with multi-iteration synchronous Jacobi coordination.
 
-    Each step runs up to ``max_iters`` ADMM iterations. Within an iteration:
-    1. Each LocalMPC solves with the current consensus ``z`` and dual ``mu``.
-    2. ``z_ij = (p_i_pred + p_j_pred)/2 + (mu_ji - mu_ij)/(2 rho)`` for every edge.
-    3. ``mu_ij = mu_ij + rho * (p_i_pred - z_ij)`` per agent per neighbour.
-    4. Stop early if ``r_prim < tol_prim`` AND ``r_dual < tol_dual``.
+    Each step runs up to ``max_iters`` synchronous Jacobi sweeps. Within one
+    sweep, every agent solves their local NLP with the latest neighbour
+    predictions (as parameters); the resulting predictions are used as the
+    snapshot for the next sweep. The primal residual measures how much the
+    snapshot changes between iterations:
 
-    Warm-starts ``z`` and ``mu`` across steps by shifting them one step forward.
+        ``r_prim(k) = max over agents and horizon of  || p_i_new(k) - p_i_old(k) ||``
+
+    Stop early when ``r_prim < tol_prim``.
+
+    Despite the name (kept for config-file and API compatibility), the
+    coordination scheme is **not** classical ADMM with a quadratic consensus
+    penalty. The penalty term in ``LocalMPC`` is disabled by constructing each
+    local solver with ``rho=0.0``. ``rho`` and ``tol_dual`` from the
+    constructor are accepted for compatibility with the YAML schema but only
+    ``max_iters`` and ``tol_prim`` shape the behaviour.
 
     Args:
         dynamics, dt, N, n_agents, d_rel_nom, R, w_*, u_min, u_max, d_safe,
-        slack_penalty_*: same as :class:`DistributedMPC`.
+            slack_penalty_*: same as :class:`DistributedMPC`.
         comm_graph: :class:`CommunicationGraph` driving the active edge set.
-        rho: ADMM penalty parameter (must be > 1e-6).
-        max_iters: hard upper bound on ADMM iterations per step.
-        tol_prim, tol_dual: early-stop residual tolerances.
+        rho: legacy ADMM penalty parameter (accepted for back-compat,
+            must be > 1e-6, but does NOT shape behaviour — see note above).
+        max_iters: hard upper bound on Jacobi sweeps per step.
+        tol_prim: early-stop on snapshot change between iterations.
+        tol_dual: legacy tolerance (accepted for back-compat, unused).
     """
 
     def __init__(
@@ -661,6 +672,8 @@ class ADMMDistributedMPC:
         self.tol_prim: float = float(tol_prim)
         self.tol_dual: float = float(tol_dual)
 
+        # LocalMPC instances are built with rho=0.0 — the consensus penalty
+        # term is intentionally disabled. See class docstring for rationale.
         self.local_mpcs: list[LocalMPC] = []
         for i in range(n_agents):
             others = [j for j in range(n_agents) if j != i]
@@ -683,7 +696,7 @@ class ADMMDistributedMPC:
                     u_max=u_max,
                     slack_penalty_tube=slack_penalty_tube,
                     slack_penalty_collision=slack_penalty_collision,
-                    rho=rho,
+                    rho=0.0,
                 )
             )
         self._predictions: list[NDArray[np.float64] | None] = [None] * n_agents
@@ -691,11 +704,6 @@ class ADMMDistributedMPC:
         self._A: NDArray[np.float64] = dynamics.matrices(dt)[0]
         self._B: NDArray[np.float64] = dynamics.matrices(dt)[1]
         self._fallback_total: int = 0
-        # ADMM consensus + dual state, shape (n, n, 3, N+1). [i, j] holds the
-        # consensus / dual that LocalMPC i sees for neighbour j. _Z is symmetric
-        # (_Z[i, j] == _Z[j, i]) by construction of the primal update.
-        self._Z: NDArray[np.float64] | None = None
-        self._M: NDArray[np.float64] | None = None
 
     def _other_indices(self, i: int) -> list[int]:
         return [j for j in range(self.n_agents) if j != i]
@@ -705,27 +713,6 @@ class ADMMDistributedMPC:
             if self._predictions[i] is None:
                 p_i = x_flat[i * 6: i * 6 + 3]
                 self._predictions[i] = np.tile(p_i[:, None], (1, self.N + 1))
-
-    def _ensure_admm_buffer(self, x_flat: NDArray[np.float64]) -> None:
-        if self._Z is None or self._M is None:
-            n = self.n_agents
-            self._Z = np.zeros((n, n, 3, self.N + 1), dtype=np.float64)
-            self._M = np.zeros((n, n, 3, self.N + 1), dtype=np.float64)
-            for i in range(n):
-                p_i = x_flat[i * 6: i * 6 + 3]
-                for j in range(n):
-                    if i == j:
-                        continue
-                    p_j = x_flat[j * 6: j * 6 + 3]
-                    midpoint = 0.5 * (p_i + p_j)
-                    self._Z[i, j] = np.tile(midpoint[:, None], (1, self.N + 1))
-
-    def _shift_admm_buffer(self) -> None:
-        if self._Z is None or self._M is None:
-            return
-        for arr in (self._Z, self._M):
-            arr[:, :, :, : self.N] = arr[:, :, :, 1:]
-            # Last column repeats (no info about the future end).
 
     def _fallback(self, i: int, x_i: NDArray[np.float64]) -> tuple[
         NDArray[np.float64], NDArray[np.float64]
@@ -757,38 +744,32 @@ class ADMMDistributedMPC:
         positions = x_arr.reshape(self.n_agents, 6)[:, 0:3]
         self.comm_graph.update(positions)
         self._ensure_buffer(x_arr)
-        self._ensure_admm_buffer(x_arr)
-        assert self._Z is not None
-        assert self._M is not None
 
         n = self.n_agents
         N = self.N
         u_full = np.zeros(n * 3, dtype=np.float64)
         full_state_predictions = np.zeros((n, 6, N + 1), dtype=np.float64)
-        solve_ms_max = 0.0
         solve_ms_per_agent = np.zeros(n, dtype=np.float64)
         tube_slack_max = np.zeros(n, dtype=np.float64)
         n_neighbors = np.zeros(n, dtype=np.int64)
         fallback_count = 0
         fallback_unsafe_count = 0
 
-        # Track residuals across iterations.
-        r_prim_final = float("inf")
-        r_dual_final = float("inf")
-        iters_used = 0
-
-        # Predictions buffer for ADMM iterations (per iteration).
+        # Predictions buffer iterated across Jacobi sweeps. Initialised from
+        # the warm-start (previous step's commit) on entry.
         pred_positions = np.zeros((n, 3, N + 1), dtype=np.float64)
         for i in range(n):
             prev_pred = self._predictions[i]
             assert prev_pred is not None
             pred_positions[i] = prev_pred
 
+        r_prim_final = float("inf")
+        iters_used = 0
+
         for iter_idx in range(self.max_iters):
             iters_used = iter_idx + 1
-            z_old = self._Z.copy()
+            pred_positions_old = pred_positions.copy()
 
-            # Per-iteration agent solve (could be parallel; we do serial).
             for i in range(n):
                 others = self._other_indices(i)
                 neighbor_preds = np.stack(
@@ -799,8 +780,6 @@ class ADMMDistributedMPC:
                     [self.d_safe if j in ngh else 0.0 for j in others],
                     dtype=np.float64,
                 )
-                z_for_i = np.stack([self._Z[i, j] for j in others], axis=0)
-                dual_for_i = np.stack([self._M[i, j] for j in others], axis=0)
                 if iter_idx == 0:
                     n_neighbors[i] = len(ngh)
                 x_i = x_arr[i * 6: (i + 1) * 6]
@@ -808,7 +787,6 @@ class ADMMDistributedMPC:
                 try:
                     u_first, x_pred, info_i = self.local_mpcs[i].solve(
                         x_i, p_tube_i, r_tube, neighbor_preds, d_safe_vec,
-                        z_neighbors=z_for_i, dual_neighbors=dual_for_i,
                     )
                     solve_ms_per_agent[i] += float(info_i["solve_time_ms"])
                     tube_slack_max[i] = max(
@@ -834,45 +812,16 @@ class ADMMDistributedMPC:
                     u_buf[:, 0] = u_first
                     self._u_last[i] = u_buf
 
-            # Primal update: z_ij(k) = (p_i + p_j)/2 + (M[i,j] + M[j,i])/(2*rho).
-            # Derived from setting d/dz of the sum of both agents' augmented
-            # Lagrangian terms ((rho/2)||p - z||^2 + (p - z)^T mu) to zero.
-            for i in range(n):
-                for j in range(i + 1, n):
-                    midpoint = 0.5 * (pred_positions[i] + pred_positions[j])
-                    dual_corr = (self._M[i, j] + self._M[j, i]) / (2.0 * self.rho)
-                    z_new = midpoint + dual_corr
-                    self._Z[i, j] = z_new
-                    self._Z[j, i] = z_new
-
-            # Dual update: M[i,j] += rho * (pred_positions[i] - Z[i,j]).
-            for i in range(n):
-                for j in range(n):
-                    if i == j:
-                        continue
-                    self._M[i, j] += self.rho * (pred_positions[i] - self._Z[i, j])
-
-            # Residual check.
-            r_prim = 0.0
-            for i in range(n):
-                for j in range(n):
-                    if i == j:
-                        continue
-                    diff = pred_positions[i] - self._Z[i, j]
-                    r_prim = max(r_prim, float(np.linalg.norm(diff, axis=0).max()))
-            r_dual = self.rho * float(
-                np.linalg.norm(self._Z - z_old, axis=2).max()
+            # Primal residual: how much the snapshot moved between sweeps.
+            r_prim_final = float(
+                np.linalg.norm(pred_positions - pred_positions_old, axis=1).max()
             )
-            r_prim_final = r_prim
-            r_dual_final = r_dual
-            if r_prim < self.tol_prim and r_dual < self.tol_dual:
+            if r_prim_final < self.tol_prim:
                 break
 
-        # Commit final predictions.
         new_predictions: list[NDArray[np.float64]] = [
             pred_positions[i].copy() for i in range(n)
         ]
-        # Disagreement metric (kept for parity with Jacobi).
         disagreement = 0.0
         for i in range(n):
             prev_pred = self._predictions[i]
@@ -884,7 +833,6 @@ class ADMMDistributedMPC:
 
         self._predictions = list(new_predictions)
         self._fallback_total += fallback_count
-        self._shift_admm_buffer()
         solve_ms_max = float(solve_ms_per_agent.max())
 
         info: dict[str, Any] = {
@@ -899,7 +847,7 @@ class ADMMDistributedMPC:
             "fallback_unsafe_count": fallback_unsafe_count,
             "admm_iters": iters_used,
             "r_prim_final": r_prim_final,
-            "r_dual_final": r_dual_final,
+            "r_dual_final": 0.0,
             "x_predicted": full_state_predictions,
             "adjacency": self.comm_graph.adjacency(),
         }

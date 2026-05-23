@@ -66,10 +66,12 @@ class TestADMMBuild:
         with pytest.raises(ValueError, match="max_iters"):
             _build_admm(max_iters=0)
 
-    def test_local_mpcs_inherit_rho(self) -> None:
+    def test_local_mpcs_disable_admm_term(self) -> None:
+        # Multi-iter Jacobi coordination — the LocalMPC ADMM cost term is
+        # intentionally disabled (rho=0.0), regardless of the outer rho param.
         admm = _build_admm(rho=2.5)
         for lmpc in admm.local_mpcs:
-            assert lmpc.rho == 2.5
+            assert lmpc.rho == 0.0
 
 
 class TestADMMSolveStep:
@@ -107,15 +109,18 @@ class TestADMMSolveStep:
 
 
 class TestADMMWarmStart:
-    def test_first_step_initializes_z_to_pair_midpoints(self) -> None:
+    def test_first_step_populates_predictions_buffer(self) -> None:
         admm = _build_admm()
         x0 = _seed_state(3)
         p_tube = np.tile(np.zeros((3, 11)), (3, 1))
         r_tube = np.full(11, 1.5)
+        # Predictions buffer is empty before the first solve.
+        assert all(p is None for p in admm._predictions)
         admm.solve_step(0.0, x0, p_tube, r_tube)
-        # After first solve, _Z buffer should be populated (not None).
-        assert admm._Z is not None
-        assert admm._M is not None
+        # After the first solve, every agent's prediction is populated.
+        for pred in admm._predictions:
+            assert pred is not None
+            assert pred.shape == (3, admm.N + 1)
 
     def test_repeated_calls_do_not_diverge(self) -> None:
         admm = _build_admm(max_iters=3)

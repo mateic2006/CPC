@@ -135,7 +135,9 @@ Same scenario as Stage 2, coordinated through `DistributedMPC`:
   predictions from step *t−1* (treated as fixed parameters) and solves its
   own NLP; commits happen simultaneously after the sweep.
 * On `LocalMPC` failure: fall back to the previous step's input shifted by
-  one (or `u = 0`); failure is counted in `info["fallback_count"]`.
+  one (or `u = 0`); the fallback is counted in `info["fallback_count"]`, and
+  additionally classified as `fallback_unsafe_count` when the resulting
+  state rollout escapes the tube or breaches `d_safe`.
 * Logs `solve_time_per_agent_ms`, `n_neighbors`, `disagreement` (mean L2
   shift between successive prediction snapshots) on top of the standard log.
 
@@ -143,13 +145,34 @@ Same scenario as Stage 2, coordinated through `DistributedMPC`:
 IPOPT infeasibility ~80% of the time inside strangulations (the Jacobi sweep
 cannot match the centralized oracle when neighbour positions are stale). The
 formation visibly deforms past the nominal V extent. This gap is the primary
-motivation for Spec 2 (ADMM coordination).
+motivation for `ADMMDistributedMPC` (Spec 2): multiple synchronous Jacobi
+sweeps per step refresh the neighbour snapshots used in the formation cost,
+closing most of the gap at the cost of higher per-step solve time.
 
 ### Stage 4 — `run_comparison.py`
 
-Currently a stub (`NotImplementedError`). Intended to run nominal +
-centralized + distributed from one config and emit a KPI table. Slated for
-Spec 2.
+Runs `CentralizedMPC`, `DistributedMPC` (Jacobi), and `ADMMDistributedMPC`
+on `build_default_slalom()` with the same configuration and emits a KPI
+report under `outputs/comparison/`:
+
+* `comparison_kpi.csv` — one row per controller, with formation
+  (max/mean/RMSE deviation), safety (min pairwise distance, tube
+  excursion), compute (p50/p95/total solve time) and DMPC-specific
+  (fallback count / unsafe count, ADMM iterations average). DMPC-only
+  columns are empty for Centralized.
+* `formation_deviation_overlay.png` — three curves overlaid with shaded
+  strangulation bands.
+* `animation_3way_2d.mp4` and `animation_3way_3d.mp4` — side-by-side
+  animations of the three controllers traversing the same scenario
+  (needs `ffmpeg`).
+
+`ADMMDistributedMPC` keeps the historical name but is implemented as
+multi-iteration synchronous Jacobi: up to `dmpc.admm.max_iters` sweeps
+per step, each refreshing the neighbour-position snapshots used in the
+formation cost. Stops early when the snapshot change drops below
+`dmpc.admm.tol_prim`. The classical ADMM penalty term in `LocalMPC` is
+present in the code (gated by `rho`) but disabled here — see the design
+notes in `docs/superpowers/specs/2026-05-23-admm-kpi-fallback-unsafe-design.md`.
 
 ## Output artifacts
 
@@ -180,7 +203,9 @@ counts, disagreement, and fallback counts.
 * `tube` — `r_max` (nominal tube radius), path type/parameters, `v_nominal`,
   and the `strangulations` list (each `{s_center, r_min, sigma}`).
 * `formation` — `pattern` (e.g. `"v"`), `n_agents`, `spacing`.
-* `dmpc` — coordination scheme, communication radius.
+* `dmpc` — coordination scheme (`"parallel"` for 1-iter Jacobi, `"admm"`
+  for multi-iteration synchronous Jacobi), communication radius, and the
+  `dmpc.admm` sub-block (`max_iters`, `rho`, `tol_prim`, `tol_dual`).
 * `collision` — `d_safe`.
 
 Stage scripts read this file directly with `pyyaml`; the `pydantic` config
@@ -202,5 +227,6 @@ loader in `src/dmpc_uav/config.py` is still a stub.
 | `MultiRotorDynamics` (12-state) | stub |
 | `config.py` pydantic loader | stub |
 | `nominal.py`, `centralized.py`, `distributed.py` (legacy stubs) | unused |
-| `run_comparison.py` (Stage 4 KPI report) | stub — Spec 2 |
-| Sequential / ADMM coordination schemes | not implemented — Spec 2 |
+| `run_comparison.py` (Stage 4 KPI report) | done |
+| `ADMMDistributedMPC` (multi-iter synchronous Jacobi sweeps) | done |
+| Sequential coordination scheme | not implemented — out of scope |

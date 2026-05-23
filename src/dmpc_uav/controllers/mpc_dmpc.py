@@ -30,6 +30,42 @@ if TYPE_CHECKING:
     from dmpc_uav.dynamics.double_integrator import DoubleIntegrator3D
 
 
+def _classify_fallback(
+    x_pred: NDArray[np.float64],
+    p_tube_i: NDArray[np.float64],
+    r_tube: NDArray[np.float64],
+    neighbor_preds: NDArray[np.float64],
+    d_safe: float,
+    tol: float = 1e-4,
+) -> bool:
+    """Return True if the fallback rollout violates tube membership or d_safe.
+
+    Args:
+        x_pred: Fallback state rollout for one agent, shape ``(6, N+1)``.
+        p_tube_i: Tube center on the horizon, shape ``(3, N+1)``.
+        r_tube: Tube radius on the horizon, shape ``(N+1,)``.
+        neighbor_preds: Snapshot of every other agent's predicted positions,
+            shape ``(n_other, 3, N+1)``. Pass an empty array
+            ``np.zeros((0, 3, N+1))`` if no neighbors.
+        d_safe: Pairwise safety distance.
+        tol: Numerical tolerance absorbing rollout noise.
+
+    Returns:
+        ``True`` if ``∃k`` such that ``||p_i(k) - c(k)|| > r(k) + tol`` OR
+        ``∃(j, k)`` such that ``||p_i(k) - p_j(k)|| < d_safe - tol``.
+    """
+    p_i = x_pred[0:3, :]
+    tube_dist = np.linalg.norm(p_i - p_tube_i, axis=0)
+    if bool(np.any(tube_dist > r_tube + tol)):
+        return True
+    for j_idx in range(neighbor_preds.shape[0]):
+        diff = p_i - neighbor_preds[j_idx]
+        pair_dist = np.linalg.norm(diff, axis=0)
+        if bool(np.any(pair_dist < d_safe - tol)):
+            return True
+    return False
+
+
 class LocalMPC:
     """One agent's local MPC subproblem (slalom formulation)."""
 

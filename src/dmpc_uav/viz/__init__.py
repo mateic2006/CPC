@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dmpc_uav.viz.animator_2d import Animator2D
 from dmpc_uav.viz.animator_3d import Animator3D
+from dmpc_uav.viz.multi_animator import make_side_by_side_2d, make_side_by_side_3d
 from dmpc_uav.viz.plots import (
     plot_formation_deviation,
     plot_inter_agent_distances,
@@ -25,6 +26,8 @@ from dmpc_uav.viz.plots import (
 __all__ = [
     "Animator2D",
     "Animator3D",
+    "make_side_by_side_2d",
+    "make_side_by_side_3d",
     "plot_formation_deviation",
     "plot_inter_agent_distances",
     "plot_predictions_disagreement",

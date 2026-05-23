@@ -51,9 +51,14 @@ formation:
   spacing: 1.0
 
 dmpc:
-  scheme: "parallel"
+  scheme: "parallel"     # "parallel" | "admm" — default Jacobi for back-compat
   comm_radius: 5.0
-  max_iters: 5
+  max_iters: 5           # DEPRECATED — was never read in Spec 1. Use dmpc.admm.max_iters instead.
+  admm:                  # NEW (Spec 2)
+    max_iters: 5
+    rho: 1.0
+    tol_prim: 0.01       # m
+    tol_dual: 0.1        # m
 
 collision:
   d_safe: 0.6

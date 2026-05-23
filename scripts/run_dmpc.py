@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ import numpy as np
 import yaml
 
 from dmpc_uav.controllers.comm_graph import CommunicationGraph
-from dmpc_uav.controllers.mpc_dmpc import DistributedMPC
+from dmpc_uav.controllers.mpc_dmpc import ADMMDistributedMPC, DistributedMPC
 from dmpc_uav.dynamics.double_integrator import DoubleIntegrator3D
 from dmpc_uav.simulation.formation import formation_offsets, relative_offsets
 from dmpc_uav.simulation.runner import SimulationRunner
@@ -29,7 +30,7 @@ OUTPUT_DIR = Path(__file__).resolve().parents[1] / "outputs" / "dmpc"
 
 
 class _Recorder:
-    def __init__(self, inner: DistributedMPC) -> None:
+    def __init__(self, inner: DistributedMPC | ADMMDistributedMPC) -> None:
         self._inner = inner
         self.records: list[dict[str, Any]] = []
         self.N: int = inner.N
@@ -52,13 +53,22 @@ def load_yaml(path: Path) -> dict[str, Any]:
     return data
 
 
-def main(config_path: Path = DEFAULT_CONFIG) -> int:
+def main(
+    config_path: Path = DEFAULT_CONFIG,
+    scheme_override: str | None = None,
+) -> int:
     cfg = load_yaml(config_path)
     sim = cfg["simulation"]
     dyn_cfg = cfg["dynamics"]
     mpc_cfg = cfg["mpc"]
     coll_cfg = cfg["collision"]
     dmpc_cfg = cfg["dmpc"]
+
+    scheme = scheme_override or dmpc_cfg.get("scheme", "parallel")
+    if scheme not in {"parallel", "admm"}:
+        raise ValueError(
+            f"Unknown dmpc.scheme {scheme!r}; expected 'parallel' or 'admm'."
+        )
 
     dt = float(sim["dt"])
     u_min = np.asarray(dyn_cfg["u_min"], dtype=np.float64)
@@ -84,7 +94,7 @@ def main(config_path: Path = DEFAULT_CONFIG) -> int:
     )
 
     graph = CommunicationGraph(scenario.n_agents, comm_radius=float(dmpc_cfg["comm_radius"]))
-    dmpc = DistributedMPC(
+    common: dict[str, Any] = dict(
         dynamics=dynamics,
         dt=dt,
         N=int(mpc_cfg["N"]),
@@ -103,6 +113,18 @@ def main(config_path: Path = DEFAULT_CONFIG) -> int:
         slack_penalty_collision=float(mpc_cfg["slack_penalty_collision"]),
         comm_graph=graph,
     )
+    dmpc: DistributedMPC | ADMMDistributedMPC
+    if scheme == "parallel":
+        dmpc = DistributedMPC(**common)
+    else:
+        admm_cfg = dmpc_cfg.get("admm", {})
+        dmpc = ADMMDistributedMPC(
+            **common,
+            rho=float(admm_cfg.get("rho", 1.0)),
+            max_iters=int(admm_cfg.get("max_iters", 5)),
+            tol_prim=float(admm_cfg.get("tol_prim", 0.01)),
+            tol_dual=float(admm_cfg.get("tol_dual", 0.1)),
+        )
 
     initial_states = np.zeros((scenario.n_agents, 6), dtype=np.float64)
     initial_states[:, 0:3] = scenario.waypoints[0] + offs_abs
@@ -128,16 +150,35 @@ def main(config_path: Path = DEFAULT_CONFIG) -> int:
     solve_per_agent = np.zeros((n_steps, scenario.n_agents), dtype=np.float64)
     disagreement = np.zeros(n_steps, dtype=np.float64)
     fallback_per_step = np.zeros(n_steps, dtype=np.int64)
+    fallback_unsafe_per_step = np.zeros(n_steps, dtype=np.int64)
+    has_admm_iters = bool(recorder.records) and "admm_iters" in recorder.records[0]
+    admm_iters_per_step = (
+        np.zeros(n_steps, dtype=np.int64) if has_admm_iters else None
+    )
     for k, rec in enumerate(recorder.records):
         solve_per_agent[k] = rec["solve_time_per_agent_ms"]
         disagreement[k] = float(rec["disagreement"])
         fallback_per_step[k] = int(rec["fallback_count"])
-    np.savez(
-        OUTPUT_DIR / "dmpc_extras.npz",
-        solve_time_per_agent_ms=solve_per_agent,
-        disagreement=disagreement,
-        fallback_count=fallback_per_step,
-    )
+        fallback_unsafe_per_step[k] = int(rec.get("fallback_unsafe_count", 0))
+        if admm_iters_per_step is not None and "admm_iters" in rec:
+            admm_iters_per_step[k] = int(rec["admm_iters"])
+    if admm_iters_per_step is not None:
+        np.savez(
+            OUTPUT_DIR / "dmpc_extras.npz",
+            solve_time_per_agent_ms=solve_per_agent,
+            disagreement=disagreement,
+            fallback_count=fallback_per_step,
+            fallback_unsafe_count=fallback_unsafe_per_step,
+            admm_iters=admm_iters_per_step,
+        )
+    else:
+        np.savez(
+            OUTPUT_DIR / "dmpc_extras.npz",
+            solve_time_per_agent_ms=solve_per_agent,
+            disagreement=disagreement,
+            fallback_count=fallback_per_step,
+            fallback_unsafe_count=fallback_unsafe_per_step,
+        )
 
     fig, ax = plt.subplots(figsize=(9, 5))
     ax.plot(log.t, log.formation_deviation, "C0-", lw=1.2)
@@ -167,17 +208,29 @@ def main(config_path: Path = DEFAULT_CONFIG) -> int:
     min_pair = float(log.pairwise_distances.min())
     max_tube = float(log.tube_distances.max())
     max_dev = float(log.formation_deviation.max())
-    print(
-        f"[dmpc] n_agents={scenario.n_agents}, n_steps={n_steps}, "
+    summary = (
+        f"[dmpc/{scheme}] n_agents={scenario.n_agents}, n_steps={n_steps}, "
         f"min pair dist={min_pair:.3f} m, "
         f"max tube dist={max_tube:.3f} m, "
         f"max formation dev={max_dev:.3f} m, "
         f"solve mean (per agent)={solve_per_agent.mean():.1f} ms, "
-        f"fallbacks={int(fallback_per_step.sum())}"
+        f"fallbacks={int(fallback_per_step.sum())}, "
+        f"unsafe={int(fallback_unsafe_per_step.sum())}"
     )
+    if admm_iters_per_step is not None:
+        summary += f", admm_iters_avg={float(admm_iters_per_step.mean()):.2f}"
+    print(summary)
     print(f"Log + figures written to {OUTPUT_DIR}")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    parser = argparse.ArgumentParser(description="Run distributed MPC slalom scenario")
+    parser.add_argument(
+        "--scheme",
+        choices=["parallel", "admm"],
+        default=None,
+        help="Override dmpc.scheme from configs/default.yaml.",
+    )
+    args = parser.parse_args()
+    sys.exit(main(scheme_override=args.scheme))
